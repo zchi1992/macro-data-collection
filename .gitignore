@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+__pycache__/
+*.py[cod]
+dist/
+build/
+data/raw/*
+!data/raw/.gitkeep
+reports/*
+!reports/.gitkeep

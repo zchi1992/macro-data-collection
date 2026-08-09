@@ -1,0 +1,17 @@
+{
+  "refRates": [
+    {
+      "effectiveDate": "2026-07-01",
+      "type": "EFFR",
+      "percentRate": 3.66,
+      "revisionIndicator": ""
+    },
+    {
+      "effectiveDate": "2026-07-01",
+      "type": "SOFR",
+      "percentRate": 3.68,
+      "revisionIndicator": ""
+    }
+  ]
+}
+

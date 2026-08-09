@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.crossasset.collect</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/uv</string>
+    <string>run</string>
+    <string>--frozen</string>
+    <string>asset-data</string>
+    <string>collect-due</string>
+  </array>
+  <key>WorkingDirectory</key><string>/opt/macro-data-collection</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>UV_PROJECT_ENVIRONMENT</key>
+    <string>/opt/macro-data-collection/venv</string>
+  </dict>
+  <key>StartInterval</key><integer>1800</integer>
+  <key>StandardOutPath</key><string>/var/log/asset-data.log</string>
+  <key>StandardErrorPath</key><string>/var/log/asset-data.log</string>
+</dict>
+</plist>

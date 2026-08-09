@@ -1,0 +1,50 @@
+providers:
+  - provider_id: us_treasury
+    name: U.S. Department of the Treasury
+    base_url: https://home.treasury.gov
+    auth_type: none
+    license_note: Official U.S. government daily interest-rate XML feed; verify reuse terms before redistribution.
+    enabled: true
+  - provider_id: ny_fed
+    name: Federal Reserve Bank of New York
+    base_url: https://markets.newyorkfed.org
+    auth_type: none
+    license_note: Official reference-rate API; use subject to New York Fed reference-rate terms.
+    enabled: true
+  - provider_id: fred
+    name: Federal Reserve Bank of St. Louis FRED/ALFRED
+    base_url: https://api.stlouisfed.org
+    auth_type: api_key
+    license_note: Series-specific source and copyright notes must be retained.
+    enabled: true
+  - provider_id: ecb
+    name: European Central Bank Data Portal
+    base_url: https://data-api.ecb.europa.eu
+    auth_type: none
+    license_note: Official SDMX service; attribution and source-specific terms apply.
+    enabled: true
+  - provider_id: coinbase
+    name: Coinbase Exchange
+    base_url: https://api.exchange.coinbase.com
+    auth_type: none
+    license_note: Public market-data endpoint; venue-specific candles.
+    enabled: true
+  - provider_id: coingecko
+    name: CoinGecko
+    base_url: https://api.coingecko.com
+    auth_type: api_key_optional
+    license_note: Backup only; plan and redistribution restrictions must be verified.
+    enabled: false
+  - provider_id: yahoo_candidate
+    name: Yahoo Finance candidate
+    base_url: https://finance.yahoo.com
+    auth_type: unofficial
+    license_note: Not approved for production; no official public market-data API contract.
+    enabled: false
+  - provider_id: tushare_candidate
+    name: Tushare candidate
+    base_url: https://api.tushare.pro
+    auth_type: token
+    license_note: Pending credential, point quota, and redistribution review.
+    enabled: false
+

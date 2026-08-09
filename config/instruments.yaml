@@ -1,0 +1,85 @@
+instruments:
+  # Global equity indices
+  - {instrument_id: EQ_US_SP500, display_name_zh: 标普500, display_name_en: S&P 500, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNYS, price_type: index_close, availability_status: verified}
+  - {instrument_id: EQ_US_NASDAQ100, display_name_zh: 纳斯达克100, display_name_en: Nasdaq 100, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNAS, price_type: index_close}
+  - {instrument_id: EQ_US_RUSSELL2000, display_name_zh: 罗素2000, display_name_en: Russell 2000, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNYS, price_type: index_close}
+  - {instrument_id: EQ_CN_CSI300, display_name_zh: 沪深300, display_name_en: CSI 300, asset_class: equity, instrument_type: index, country: CN, currency: CNY, timezone: Asia/Shanghai, trading_calendar: XSHG, price_type: index_close}
+  - {instrument_id: EQ_CN_SSE_COMP, display_name_zh: 上证综指, display_name_en: SSE Composite, asset_class: equity, instrument_type: index, country: CN, currency: CNY, timezone: Asia/Shanghai, trading_calendar: XSHG, price_type: index_close}
+  - {instrument_id: EQ_HK_HSI, display_name_zh: 恒生指数, display_name_en: Hang Seng Index, asset_class: equity, instrument_type: index, country: HK, currency: HKD, timezone: Asia/Hong_Kong, trading_calendar: XHKG, price_type: index_close}
+  - {instrument_id: EQ_HK_HSTECH, display_name_zh: 恒生科技指数, display_name_en: Hang Seng TECH Index, asset_class: equity, instrument_type: index, country: HK, currency: HKD, timezone: Asia/Hong_Kong, trading_calendar: XHKG, price_type: index_close}
+  - {instrument_id: EQ_EU_STOXX600, display_name_zh: STOXX欧洲600, display_name_en: STOXX Europe 600, asset_class: equity, instrument_type: index, region: Europe, currency: EUR, timezone: Europe/Berlin, price_type: index_close}
+  - {instrument_id: EQ_GB_FTSE100, display_name_zh: 富时100, display_name_en: FTSE 100, asset_class: equity, instrument_type: index, country: GB, currency: GBP, timezone: Europe/London, trading_calendar: XLON, price_type: index_close}
+  - {instrument_id: EQ_DE_DAX, display_name_zh: 德国DAX, display_name_en: DAX, asset_class: equity, instrument_type: index, country: DE, currency: EUR, timezone: Europe/Berlin, trading_calendar: XFRA, price_type: index_close}
+  - {instrument_id: EQ_FR_CAC40, display_name_zh: 法国CAC40, display_name_en: CAC 40, asset_class: equity, instrument_type: index, country: FR, currency: EUR, timezone: Europe/Paris, trading_calendar: XPAR, price_type: index_close}
+  - {instrument_id: EQ_JP_NIKKEI225, display_name_zh: 日经225, display_name_en: Nikkei 225, asset_class: equity, instrument_type: index, country: JP, currency: JPY, timezone: Asia/Tokyo, trading_calendar: XTKS, price_type: index_close}
+  - {instrument_id: EQ_KR_KOSPI, display_name_zh: 韩国综合指数, display_name_en: KOSPI, asset_class: equity, instrument_type: index, country: KR, currency: KRW, timezone: Asia/Seoul, trading_calendar: XKRX, price_type: index_close}
+  - {instrument_id: EQ_IN_NIFTY50, display_name_zh: 印度Nifty50, display_name_en: Nifty 50, asset_class: equity, instrument_type: index, country: IN, currency: INR, timezone: Asia/Kolkata, trading_calendar: XNSE, price_type: index_close}
+  - {instrument_id: EQ_TW_TAIEX, display_name_zh: 台湾加权指数, display_name_en: TAIEX, asset_class: equity, instrument_type: index, country: TW, currency: TWD, timezone: Asia/Taipei, trading_calendar: XTAI, price_type: index_close}
+  - {instrument_id: EQ_SG_STI, display_name_zh: 海峡时报指数, display_name_en: Straits Times Index, asset_class: equity, instrument_type: index, country: SG, currency: SGD, timezone: Asia/Singapore, trading_calendar: XSES, price_type: index_close}
+  - {instrument_id: EQ_BR_BOVESPA, display_name_zh: 巴西Bovespa, display_name_en: Bovespa, asset_class: equity, instrument_type: index, country: BR, currency: BRL, timezone: America/Sao_Paulo, trading_calendar: BVMF, price_type: index_close}
+  - {instrument_id: EQ_AU_ASX200, display_name_zh: 澳大利亚ASX200, display_name_en: S&P/ASX 200, asset_class: equity, instrument_type: index, country: AU, currency: AUD, timezone: Australia/Sydney, trading_calendar: XASX, price_type: index_close}
+
+  # Rates and credit
+  - {instrument_id: RATE_US_TSY_3M, display_name_zh: 美国国债3个月, display_name_en: U.S. Treasury 3-Month, asset_class: rate, instrument_type: government_yield, country: US, currency: USD, unit: percent, availability_status: verified}
+  - {instrument_id: RATE_US_TSY_2Y, display_name_zh: 美国国债2年, display_name_en: U.S. Treasury 2-Year, asset_class: rate, instrument_type: government_yield, country: US, currency: USD, unit: percent, availability_status: verified}
+  - {instrument_id: RATE_US_TSY_5Y, display_name_zh: 美国国债5年, display_name_en: U.S. Treasury 5-Year, asset_class: rate, instrument_type: government_yield, country: US, currency: USD, unit: percent, availability_status: verified}
+  - {instrument_id: RATE_US_TSY_10Y, display_name_zh: 美国国债10年, display_name_en: U.S. Treasury 10-Year, asset_class: rate, instrument_type: government_yield, country: US, currency: USD, unit: percent, availability_status: verified}
+  - {instrument_id: RATE_US_TSY_30Y, display_name_zh: 美国国债30年, display_name_en: U.S. Treasury 30-Year, asset_class: rate, instrument_type: government_yield, country: US, currency: USD, unit: percent, availability_status: verified}
+  - {instrument_id: RATE_CN_GB_2Y, display_name_zh: 中国国债2年, display_name_en: China Government Bond 2-Year, asset_class: rate, instrument_type: government_yield, country: CN, currency: CNY, unit: percent}
+  - {instrument_id: RATE_CN_GB_5Y, display_name_zh: 中国国债5年, display_name_en: China Government Bond 5-Year, asset_class: rate, instrument_type: government_yield, country: CN, currency: CNY, unit: percent}
+  - {instrument_id: RATE_CN_GB_10Y, display_name_zh: 中国国债10年, display_name_en: China Government Bond 10-Year, asset_class: rate, instrument_type: government_yield, country: CN, currency: CNY, unit: percent}
+  - {instrument_id: RATE_CN_GB_30Y, display_name_zh: 中国国债30年, display_name_en: China Government Bond 30-Year, asset_class: rate, instrument_type: government_yield, country: CN, currency: CNY, unit: percent}
+  - {instrument_id: RATE_DE_GB_2Y, display_name_zh: 德国国债2年, display_name_en: German Government Bond 2-Year, asset_class: rate, instrument_type: government_yield, country: DE, currency: EUR, unit: percent}
+  - {instrument_id: RATE_DE_GB_10Y, display_name_zh: 德国国债10年, display_name_en: German Government Bond 10-Year, asset_class: rate, instrument_type: government_yield, country: DE, currency: EUR, unit: percent}
+  - {instrument_id: RATE_GB_GILT_10Y, display_name_zh: 英国国债10年, display_name_en: U.K. Gilt 10-Year, asset_class: rate, instrument_type: government_yield, country: GB, currency: GBP, unit: percent}
+  - {instrument_id: RATE_JP_JGB_10Y, display_name_zh: 日本国债10年, display_name_en: Japan Government Bond 10-Year, asset_class: rate, instrument_type: government_yield, country: JP, currency: JPY, unit: percent}
+  - {instrument_id: RATE_AU_GB_10Y, display_name_zh: 澳大利亚国债10年, display_name_en: Australia Government Bond 10-Year, asset_class: rate, instrument_type: government_yield, country: AU, currency: AUD, unit: percent}
+  - {instrument_id: RATE_US_SOFR, display_name_zh: SOFR, display_name_en: Secured Overnight Financing Rate, asset_class: rate, instrument_type: reference_rate, country: US, currency: USD, unit: percent, availability_status: verified}
+  - {instrument_id: CREDIT_US_IG_OAS, display_name_zh: 美国投资级公司债OAS, display_name_en: U.S. Corporate IG OAS, asset_class: credit, instrument_type: option_adjusted_spread, country: US, currency: USD, unit: percent, availability_status: credential_required}
+  - {instrument_id: CREDIT_US_HY_OAS, display_name_zh: 美国高收益公司债OAS, display_name_en: U.S. Corporate HY OAS, asset_class: credit, instrument_type: option_adjusted_spread, country: US, currency: USD, unit: percent, availability_status: credential_required}
+
+  # FX
+  - {instrument_id: FX_DXY, display_name_zh: 美元指数, display_name_en: U.S. Dollar Index, asset_class: fx, instrument_type: index, currency: USD, unit: index}
+  - {instrument_id: FX_EURUSD, display_name_zh: 欧元兑美元, display_name_en: EUR/USD, asset_class: fx, instrument_type: spot, base_currency: EUR, quote_currency: USD, timezone: UTC, unit: USD_per_EUR, availability_status: verified}
+  - {instrument_id: FX_USDJPY, display_name_zh: 美元兑日元, display_name_en: USD/JPY, asset_class: fx, instrument_type: spot, base_currency: USD, quote_currency: JPY, timezone: UTC, unit: JPY_per_USD}
+  - {instrument_id: FX_GBPUSD, display_name_zh: 英镑兑美元, display_name_en: GBP/USD, asset_class: fx, instrument_type: spot, base_currency: GBP, quote_currency: USD, timezone: UTC, unit: USD_per_GBP}
+  - {instrument_id: FX_USDCHF, display_name_zh: 美元兑瑞郎, display_name_en: USD/CHF, asset_class: fx, instrument_type: spot, base_currency: USD, quote_currency: CHF, timezone: UTC, unit: CHF_per_USD}
+  - {instrument_id: FX_USDCAD, display_name_zh: 美元兑加元, display_name_en: USD/CAD, asset_class: fx, instrument_type: spot, base_currency: USD, quote_currency: CAD, timezone: UTC, unit: CAD_per_USD}
+  - {instrument_id: FX_AUDUSD, display_name_zh: 澳元兑美元, display_name_en: AUD/USD, asset_class: fx, instrument_type: spot, base_currency: AUD, quote_currency: USD, timezone: UTC, unit: USD_per_AUD}
+  - {instrument_id: FX_NZDUSD, display_name_zh: 新西兰元兑美元, display_name_en: NZD/USD, asset_class: fx, instrument_type: spot, base_currency: NZD, quote_currency: USD, timezone: UTC, unit: USD_per_NZD}
+  - {instrument_id: FX_USDCNY, display_name_zh: 美元兑人民币, display_name_en: USD/CNY, asset_class: fx, instrument_type: spot, base_currency: USD, quote_currency: CNY, timezone: Asia/Shanghai, unit: CNY_per_USD}
+  - {instrument_id: FX_USDCNH, display_name_zh: 美元兑离岸人民币, display_name_en: USD/CNH, asset_class: fx, instrument_type: spot, base_currency: USD, quote_currency: CNH, timezone: Asia/Hong_Kong, unit: CNH_per_USD}
+
+  # Commodities
+  - {instrument_id: CMD_GOLD, display_name_zh: 黄金, display_name_en: Gold, asset_class: commodity, instrument_type: commodity, currency: USD, unit: USD_per_ounce, price_type: spot}
+  - {instrument_id: CMD_SILVER, display_name_zh: 白银, display_name_en: Silver, asset_class: commodity, instrument_type: commodity, currency: USD, unit: USD_per_ounce, price_type: spot}
+  - {instrument_id: CMD_COPPER, display_name_zh: 铜, display_name_en: Copper, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
+  - {instrument_id: CMD_ALUMINUM, display_name_zh: 铝, display_name_en: Aluminum, asset_class: commodity, instrument_type: commodity, currency: USD, price_type: spot}
+  - {instrument_id: CMD_WTI, display_name_zh: WTI原油, display_name_en: WTI Crude Oil, asset_class: commodity, instrument_type: commodity, currency: USD, unit: USD_per_barrel, price_type: spot, availability_status: credential_required}
+  - {instrument_id: CMD_BRENT, display_name_zh: Brent原油, display_name_en: Brent Crude Oil, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
+  - {instrument_id: CMD_NATGAS, display_name_zh: 天然气, display_name_en: Natural Gas, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
+  - {instrument_id: CMD_CORN, display_name_zh: 玉米, display_name_en: Corn, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
+  - {instrument_id: CMD_WHEAT, display_name_zh: 小麦, display_name_en: Wheat, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
+  - {instrument_id: CMD_SOYBEAN, display_name_zh: 大豆, display_name_en: Soybean, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
+  - {instrument_id: CMD_IRON_ORE, display_name_zh: 铁矿石, display_name_en: Iron Ore, asset_class: commodity, instrument_type: commodity, currency: USD, price_type: spot}
+
+  # Crypto
+  - {instrument_id: CRYPTO_BTCUSD, display_name_zh: 比特币兑美元, display_name_en: BTC/USD, asset_class: crypto, instrument_type: spot, base_currency: BTC, quote_currency: USD, timezone: UTC, trading_calendar: 24/7, unit: USD_per_BTC, price_type: spot, availability_status: verified}
+  - {instrument_id: CRYPTO_ETHUSD, display_name_zh: 以太坊兑美元, display_name_en: ETH/USD, asset_class: crypto, instrument_type: spot, base_currency: ETH, quote_currency: USD, timezone: UTC, trading_calendar: 24/7, unit: USD_per_ETH, price_type: spot, availability_status: verified}
+
+mappings:
+  - {instrument_id: EQ_US_SP500, provider_id: fred, provider_symbol: SP500, dataset: series_observations, priority: 20, verified_at: "2026-07-30T00:00:00Z", notes: Officially distributed close-only series; not OHLC.}
+  - {instrument_id: RATE_US_TSY_3M, provider_id: us_treasury, provider_symbol: BC_3MONTH, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_2Y, provider_id: us_treasury, provider_symbol: BC_2YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_5Y, provider_id: us_treasury, provider_symbol: BC_5YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_10Y, provider_id: us_treasury, provider_symbol: BC_10YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_30Y, provider_id: us_treasury, provider_symbol: BC_30YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_SOFR, provider_id: ny_fed, provider_symbol: "525", dataset: reference_rates, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_SOFR, provider_id: fred, provider_symbol: SOFR, dataset: series_observations, priority: 20, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: CREDIT_US_IG_OAS, provider_id: fred, provider_symbol: BAMLC0A0CM, dataset: series_observations, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: CREDIT_US_HY_OAS, provider_id: fred, provider_symbol: BAMLH0A0HYM2, dataset: series_observations, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: FX_EURUSD, provider_id: ecb, provider_symbol: "EXR/D.USD.EUR.SP00.A", dataset: sdmx, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: FX_EURUSD, provider_id: fred, provider_symbol: DEXUSEU, dataset: series_observations, priority: 20, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: CMD_WTI, provider_id: fred, provider_symbol: DCOILWTICO, dataset: series_observations, priority: 10, verified_at: "2026-07-30T00:00:00Z", notes: Spot price; never mixed with continuous futures.}
+  - {instrument_id: CRYPTO_BTCUSD, provider_id: coinbase, provider_symbol: BTC-USD, dataset: candles, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: CRYPTO_ETHUSD, provider_id: coinbase, provider_symbol: ETH-USD, dataset: candles, priority: 1, verified_at: "2026-07-30T00:00:00Z"}

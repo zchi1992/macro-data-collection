@@ -1,0 +1,13 @@
+market:
+  timezone: America/New_York
+  calendar: XNYS
+  delay_after_close_minutes: 60
+  retry_delays_minutes: [30, 60, 120]
+  maximum_wait_minutes: 360
+  lookback_sessions: 7
+crypto:
+  timezone: UTC
+  daily_cutoff: "00:00"
+  delay_after_cutoff_minutes: 15
+source_poll_interval_minutes: 30
+

@@ -1,0 +1,75 @@
+rules:
+  - rule_id: ohlc_consistency
+    applies_to: [equity, fx, commodity, crypto]
+    severity: error
+    action: quarantine
+    enabled: true
+  - rule_id: positive_market_price
+    applies_to: [equity, fx, commodity, crypto]
+    severity: error
+    action: quarantine
+    enabled: true
+    allow_instruments: []
+  - rule_id: non_negative_volume
+    applies_to: [equity, commodity, crypto]
+    severity: warning
+    action: flag
+    enabled: true
+  - rule_id: rate_range
+    applies_to: [rate]
+    severity: warning
+    action: flag
+    enabled: true
+    minimum: -10
+    maximum: 100
+  - rule_id: credit_spread_range
+    applies_to: [credit]
+    severity: warning
+    action: flag
+    enabled: true
+    minimum: 0
+    maximum: 100
+  - rule_id: fx_range
+    applies_to: [fx]
+    severity: error
+    action: quarantine
+    enabled: true
+    minimum: 0.000001
+    maximum: 1000000
+  - rule_id: duplicate_business_key
+    applies_to: ["*"]
+    severity: error
+    action: quarantine
+    enabled: true
+  - rule_id: timestamp_session_alignment
+    applies_to: [equity, fx, commodity, crypto]
+    severity: error
+    action: quarantine
+    enabled: true
+  - rule_id: abnormal_daily_jump
+    applies_to: [equity, fx, commodity, crypto]
+    severity: warning
+    action: flag
+    enabled: true
+    threshold_by_asset: {equity: 0.40, fx: 0.20, commodity: 0.50, crypto: 0.80}
+  - rule_id: missing_crypto_day
+    applies_to: [crypto]
+    severity: warning
+    action: flag
+    enabled: true
+  - rule_id: continuous_futures_roll
+    applies_to: [commodity]
+    severity: warning
+    action: flag
+    enabled: true
+  - rule_id: adjustment_metadata
+    applies_to: [equity]
+    severity: warning
+    action: flag
+    enabled: true
+  - rule_id: cross_source_deviation
+    applies_to: [rate, credit, fx]
+    severity: warning
+    action: flag
+    enabled: true
+    threshold_by_asset: {rate: 0.25, credit: 0.25, fx: 0.02}

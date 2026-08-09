@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: asset_data_test
+          POSTGRES_USER: asset_data_writer
+          POSTGRES_PASSWORD: test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U asset_data_writer -d asset_data_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ASSET_DATA_DATABASE_URL: postgresql+psycopg://asset_data_writer:test-password@localhost:5432/asset_data_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv lock --check
+      - run: uv run ruff check .
+      - run: uv run pyright
+      - run: uv run asset-data db upgrade
+      - run: uv run asset-data registry sync
+      - run: uv run pytest
+

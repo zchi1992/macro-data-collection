@@ -1,0 +1,23 @@
+{
+  "observations": [
+    {
+      "realtime_start": "2026-07-01",
+      "realtime_end": "9999-12-31",
+      "date": "2026-06-30",
+      "value": "3.50"
+    },
+    {
+      "realtime_start": "2026-07-15",
+      "realtime_end": "9999-12-31",
+      "date": "2026-06-30",
+      "value": "3.55"
+    },
+    {
+      "realtime_start": "2026-07-01",
+      "realtime_end": "9999-12-31",
+      "date": "2026-07-01",
+      "value": "."
+    }
+  ]
+}
+
