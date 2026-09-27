@@ -26,7 +26,7 @@ provider profile. History is verified endpoint capability, not a promise that ev
 
 | canonical_id | Primary / symbol | Semantics | History / update | Status | Known limitations / backup |
 |---|---|---|---|---|---|
-| `EQ_US_SP500` | FRED `SP500` | Published S&P 500 daily close series | Provider-available history / daily | `credential_required` | Close-only, not OHLC; source notes and history restrictions apply. Licensed market vendor required for production OHLC. |
+| `EQ_US_SP500` | FRED `SP500` | Published S&P 500 daily close series | Provider-available history / daily | `verified` | Close-only, not OHLC; source notes and history restrictions apply. Licensed market vendor required for production OHLC. |
 | `EQ_US_NASDAQ100` | None | True index level required | N/A | `pending` | No approved free official API; ETF proxy prohibited. |
 | `EQ_US_RUSSELL2000` | None | True index level required | N/A | `pending` | No approved free official API; ETF proxy prohibited. |
 | `EQ_CN_CSI300` | Tushare candidate | True CSI 300 index | Pending | `pending` | Credential, points and redistribution review required. |
@@ -64,8 +64,8 @@ provider profile. History is verified endpoint capability, not a promise that ev
 | `RATE_JP_JGB_10Y` | MOF/BOJ candidate | Japan government benchmark yield | Pending | `pending` | Official endpoint and release semantics pending. |
 | `RATE_AU_GB_10Y` | RBA candidate | Australia government benchmark yield | Pending | `pending` | RBA table series key pending. |
 | `RATE_US_SOFR` | NY Fed event `525` | Official SOFR, percent | 2018 onward plus official history / 08:00 ET | `verified` | Revised flag retained; FRED `SOFR` backup. |
-| `CREDIT_US_IG_OAS` | FRED `BAMLC0A0CM` | ICE BofA U.S. Corporate OAS, percent | Provider available / daily | `credential_required` | ICE copyright/source notes apply; do not interpret as bps in storage. |
-| `CREDIT_US_HY_OAS` | FRED `BAMLH0A0HYM2` | ICE BofA U.S. High Yield OAS, percent | Provider available / daily | `credential_required` | Same. |
+| `CREDIT_US_IG_OAS` | FRED `BAMLC0A0CM` | ICE BofA U.S. Corporate OAS, percent | Provider available / daily | `verified` | ICE copyright/source notes apply; do not interpret as bps in storage. |
+| `CREDIT_US_HY_OAS` | FRED `BAMLH0A0HYM2` | ICE BofA U.S. High Yield OAS, percent | Provider available / daily | `verified` | Same. |
 
 ### FX
 
@@ -90,7 +90,7 @@ provider profile. History is verified endpoint capability, not a promise that ev
 | `CMD_SILVER` | None | Same | N/A | `pending` | Same. |
 | `CMD_COPPER` | None | Continuous future | N/A | `pending` | Exchange redistribution and roll method required. |
 | `CMD_ALUMINUM` | None | LME spot/continuous contract | N/A | `pending` | LME licensing required. |
-| `CMD_WTI` | FRED `DCOILWTICO` | EIA WTI Cushing spot, USD/barrel | Provider available / business day | `credential_required` | Spot only; never splice with front/continuous futures. |
+| `CMD_WTI` | FRED `DCOILWTICO` | EIA WTI Cushing spot, USD/barrel | Provider available / business day | `verified` | Spot only; never splice with front/continuous futures. |
 | `CMD_BRENT` | None | Continuous future | N/A | `pending` | Spot and futures are not interchangeable. |
 | `CMD_NATGAS` | None | Continuous future | N/A | `pending` | Contract and roll metadata required. |
 | `CMD_CORN` | None | Continuous future | N/A | `pending` | CME redistribution and roll metadata required. |
@@ -109,7 +109,6 @@ provider profile. History is verified endpoint capability, not a promise that ev
 
 - `verified` without credentials: 9 mappings (five Treasury tenors, NY Fed SOFR, ECB EUR/USD,
   Coinbase BTC/USD and ETH/USD).
-- `credential_required`: FRED S&P 500 close, IG/HY OAS and WTI spot; FRED SOFR/EURUSD are backups.
+- FRED API Key 已配置；FRED S&P 500、IG/HY OAS 和 WTI spot 已升级为 `verified`，可进入回填。
 - Remaining Tier 1 instruments are registered but not silently collected until their semantics and internal
   caching/reading rights are verified.
-

@@ -35,8 +35,8 @@ instruments:
   - {instrument_id: RATE_JP_JGB_10Y, display_name_zh: 日本国债10年, display_name_en: Japan Government Bond 10-Year, asset_class: rate, instrument_type: government_yield, country: JP, currency: JPY, unit: percent}
   - {instrument_id: RATE_AU_GB_10Y, display_name_zh: 澳大利亚国债10年, display_name_en: Australia Government Bond 10-Year, asset_class: rate, instrument_type: government_yield, country: AU, currency: AUD, unit: percent}
   - {instrument_id: RATE_US_SOFR, display_name_zh: SOFR, display_name_en: Secured Overnight Financing Rate, asset_class: rate, instrument_type: reference_rate, country: US, currency: USD, unit: percent, availability_status: verified}
-  - {instrument_id: CREDIT_US_IG_OAS, display_name_zh: 美国投资级公司债OAS, display_name_en: U.S. Corporate IG OAS, asset_class: credit, instrument_type: option_adjusted_spread, country: US, currency: USD, unit: percent, availability_status: credential_required}
-  - {instrument_id: CREDIT_US_HY_OAS, display_name_zh: 美国高收益公司债OAS, display_name_en: U.S. Corporate HY OAS, asset_class: credit, instrument_type: option_adjusted_spread, country: US, currency: USD, unit: percent, availability_status: credential_required}
+  - {instrument_id: CREDIT_US_IG_OAS, display_name_zh: 美国投资级公司债OAS, display_name_en: U.S. Corporate IG OAS, asset_class: credit, instrument_type: option_adjusted_spread, country: US, currency: USD, unit: percent, availability_status: verified}
+  - {instrument_id: CREDIT_US_HY_OAS, display_name_zh: 美国高收益公司债OAS, display_name_en: U.S. Corporate HY OAS, asset_class: credit, instrument_type: option_adjusted_spread, country: US, currency: USD, unit: percent, availability_status: verified}
 
   # FX
   - {instrument_id: FX_DXY, display_name_zh: 美元指数, display_name_en: U.S. Dollar Index, asset_class: fx, instrument_type: index, currency: USD, unit: index}
@@ -55,7 +55,7 @@ instruments:
   - {instrument_id: CMD_SILVER, display_name_zh: 白银, display_name_en: Silver, asset_class: commodity, instrument_type: commodity, currency: USD, unit: USD_per_ounce, price_type: spot}
   - {instrument_id: CMD_COPPER, display_name_zh: 铜, display_name_en: Copper, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
   - {instrument_id: CMD_ALUMINUM, display_name_zh: 铝, display_name_en: Aluminum, asset_class: commodity, instrument_type: commodity, currency: USD, price_type: spot}
-  - {instrument_id: CMD_WTI, display_name_zh: WTI原油, display_name_en: WTI Crude Oil, asset_class: commodity, instrument_type: commodity, currency: USD, unit: USD_per_barrel, price_type: spot, availability_status: credential_required}
+  - {instrument_id: CMD_WTI, display_name_zh: WTI原油, display_name_en: WTI Crude Oil, asset_class: commodity, instrument_type: commodity, currency: USD, unit: USD_per_barrel, price_type: spot, availability_status: verified}
   - {instrument_id: CMD_BRENT, display_name_zh: Brent原油, display_name_en: Brent Crude Oil, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
   - {instrument_id: CMD_NATGAS, display_name_zh: 天然气, display_name_en: Natural Gas, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}
   - {instrument_id: CMD_CORN, display_name_zh: 玉米, display_name_en: Corn, asset_class: commodity, instrument_type: commodity_future, currency: USD, price_type: continuous, contract_type: continuous}

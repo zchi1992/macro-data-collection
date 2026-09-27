@@ -68,7 +68,27 @@ class FredAdapter:
                 realtime_end="9999-12-31",
                 output_type=1,
             )
-        response = self.client.get(self.endpoint, params=params)
+        try:
+            response = self.client.get(self.endpoint, params=params)
+        except Exception as error:
+            if not (
+                self.include_vintages
+                and "does not exist in alfred" in str(error).lower()
+            ):
+                raise
+            params.pop("realtime_start", None)
+            params.pop("realtime_end", None)
+            params.pop("output_type", None)
+            response = self.client.get(self.endpoint, params=params)
+        # Some valid FRED series (for example SP500) are not distributed by ALFRED.
+        # Retry those series as ordinary FRED observations instead of quarantining them.
+        if self.include_vintages and response.status_code == 400:
+            message = response.text.lower()
+            if "does not exist in alfred" in message:
+                params.pop("realtime_start", None)
+                params.pop("realtime_end", None)
+                params.pop("output_type", None)
+                response = self.client.get(self.endpoint, params=params)
         fetched_at = datetime.now(UTC)
         raw = RawResponse(
             provider_id=self.provider_id,

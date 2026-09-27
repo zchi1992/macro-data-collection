@@ -7,15 +7,16 @@ services:
       POSTGRES_PASSWORD: ${ASSET_DATA_DATABASE_PASSWORD:-change-me}
       ASSET_DATA_READER_PASSWORD: ${ASSET_DATA_READER_PASSWORD:-change-me}
     ports:
-      - "5432:5432"
+      # 5432 may already be occupied by a host PostgreSQL installation.
+      - "55432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U asset_data_writer -d asset_data"]
       interval: 5s
       timeout: 5s
       retries: 12
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # PostgreSQL 18 expects the parent directory so it can use a versioned data subdirectory.
+      - postgres_data_v2:/var/lib/postgresql
 
 volumes:
-  postgres_data:
-
+  postgres_data_v2:

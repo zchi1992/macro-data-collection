@@ -63,7 +63,7 @@ uv 默认的 `.venv`。
 from datetime import date
 from asset_data_client import AssetDataClient
 
-client = AssetDataClient("postgresql+psycopg://research_reader:password@localhost:5432/asset_data")
+client = AssetDataClient("postgresql+psycopg://research_reader:password@localhost:55432/asset_data")
 history = client.get_series_history(
     ["RATE_US_TSY_10Y"],
     date(2025, 1, 1),
