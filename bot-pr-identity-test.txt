@@ -1,0 +1,1 @@
+Temporary file for verifying the GitHub App pull request author. This test pull request is intended to be closed without merging.
