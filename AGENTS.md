@@ -25,3 +25,9 @@ Recent history mixes imperative summaries with a conventional commit (for exampl
 ## Security & Data Handling
 
 Set local credentials in an untracked `.env` file. Never commit API keys, database passwords, or licensed source payloads. Preserve provider attribution and licensing notes; verify permitted storage and redistribution before enabling a source.
+
+## Global Agent Guidelines
+
+Cloud coding agents must load the shared guidance from `zchi1992/coding-agent-configs`; GitHub access alone does not load its files. At task start, check out the repository into a temporary location outside this project (for example, `git clone https://github.com/zchi1992/coding-agent-configs.git /tmp/coding-agent-configs`) using an authorized repository connection. Read its root `AGENTS.md` in full before repository work. For complex changes or multi-step plans, also read `.agent/PLANS.md` in full and follow its ExecPlan format and maintenance requirements. Before changing a GitHub repository, read `docs/SDLC.md`; load other shared `docs/` only when relevant.
+
+Then read this repository's `AGENTS.md`. For project-specific conventions—including architecture, paths, commands, tests, and data handling—this file is authoritative over conflicting generic guidance in `coding-agent-configs`. Platform/system/developer instructions and explicit user requirements remain higher priority, and project guidance must not weaken applicable security or safety requirements. If shared guidance cannot be checked out or read, report the blocker and do not claim it was applied. Re-read any instruction file changed during a task before continuing.
