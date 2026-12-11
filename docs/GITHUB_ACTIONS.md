@@ -3,7 +3,7 @@
 This repository owns its executable workflows under `.github/workflows/`.
 Shared policy and the bot PR template come from
 [`zchi1992/coding-agent-configs`](https://github.com/zchi1992/coding-agent-configs).
-The bot workflow here adopts the proposed shared revision `c2ed57b` from
+The bot workflow here adopts the proposed shared revision `7477134` from
 PR #10; it requires separate review and merge in this repository.
 
 | Workflow | Trigger | Checks or action | Credentials |
