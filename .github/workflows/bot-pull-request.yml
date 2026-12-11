@@ -33,10 +33,10 @@ jobs:
           PR_HEAD: ${{ inputs.head }}
           PR_TITLE: ${{ inputs.title }}
         run: |
-          if [[ "$PR_HEAD" == main || "$PR_HEAD" == -* ]] ||
+          if [[ "$PR_HEAD" != agent/* || "$PR_HEAD" == agent/ || "$PR_HEAD" == -* ]] ||
               ! git check-ref-format "refs/heads/$PR_HEAD" ||
               [[ -z "${PR_TITLE//[[:space:]]/}" ]]; then
-            echo 'Supply a valid task branch and a nonempty title.' >&2
+            echo 'Supply an agent/ task branch and a nonempty title.' >&2
             exit 1
           fi
 
