@@ -114,7 +114,9 @@ class FredAdapter:
                 if not isinstance(unknown_item, dict):
                     raise ProviderSchemaError("FRED observation must be an object")
                 item = cast(dict[str, Any], unknown_item)
-                parsed = self._normalize_item(item, mapping, instrument, fetched_at)
+                parsed = self._normalize_item(
+                    item, mapping, instrument, fetched_at, official_vintages="output_type" in params
+                )
                 if parsed is not None:
                     records.append(parsed)
         except ProviderSchemaError as error:
@@ -150,6 +152,8 @@ class FredAdapter:
         mapping: ProviderSymbolConfig,
         instrument: InstrumentConfig,
         fetched_at: datetime,
+        *,
+        official_vintages: bool,
     ) -> SeriesObservation | None:
         raw_value = item.get("value")
         if raw_value in (None, "."):
@@ -159,7 +163,7 @@ class FredAdapter:
             observation_date = date.fromisoformat(str(item["date"]))
         except (InvalidOperation, KeyError, ValueError) as error:
             raise ProviderSchemaError(f"Invalid FRED observation: {item!r}") from error
-        realtime_start_raw = item.get("realtime_start")
+        realtime_start_raw = item.get("realtime_start") if official_vintages else None
         provider_vintage_date = (
             date.fromisoformat(str(realtime_start_raw)) if realtime_start_raw else None
         )

@@ -1,0 +1,26 @@
+# Example only. This standalone file is outside the versioned dataset registry.
+dataset_id: example_series
+version: 1
+family: Scalar observations
+grain: Describe a single source fact in business terms.
+business_key: [instrument_id, provider_id, observation_date]
+fields:
+  instrument_id: {type: string}
+  provider_id: {type: string}
+  observation_date: {type: date}
+  value: {type: decimal}
+  available_at: {type: timestamp}
+  ingested_at: {type: timestamp}
+measures: Specify exact meaning, units, currency direction and adjustment basis.
+dimensions: Identify registry entities and distinguish the source calendar and coordinates.
+time_semantics: Define observation or effective time, external availability, ingestion and revision.
+missing_values: Document explicit source nulls and gaps and how they differ from actual zeroes.
+provenance: Record source identity, archived payload and transform version.
+deduplication: Define revision identity, replay handling and how previous versions remain readable.
+quality_rules: [replace_with_implemented_checks]
+mapping: config/instruments.yaml
+fixtures: [tests/fixtures/replace_with_authorized_sample]
+partition:
+  layout: unpartitioned
+  date_field: observation_date
+  rationale: Choose boundaries based on measured data volume and access patterns.

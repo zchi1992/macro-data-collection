@@ -1,5 +1,24 @@
 # Database Schema
 
+## Versioned file contracts
+
+The field and nullability definitions for published datasets are maintained once under
+`config/contracts/`. The schema below describes the legacy PostgreSQL source for migration.
+A release manifest identifies the exact file contract version and partition layout.
+
+In `series_observations/v1` the logical key is instrument, provider and observation date.
+The Treasury mapping writes both `curve_id` and `tenor`; missing tenors have no row.
+In `market_bars/v1` the key is instrument, provider, venue, interval and UTC start.
+Each product has one approved spot-price basis. An additional adjustment methodology needs its
+own admission and key decision.
+
+Dates denote source observation or session dates. Timestamps are UTC. Decimal measures have
+precision 38 and scale 12 in Parquet. For snapshot-only data, the earliest observed availability
+of a version is its first capture. Official ALFRED vintages have a date, represented at UTC
+midnight for daily cutoff queries; exact intraday publication time is unknown. Repeated identical
+content preserves its first availability. A correction appends a version. Source and quality
+metadata remain available alongside the measures.
+
 ## Schemas
 
 | Schema | 内容 |

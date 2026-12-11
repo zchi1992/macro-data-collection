@@ -1,0 +1,38 @@
+dataset_id: series_observations
+version: 1
+family: Scalar observations, including separately identified curve coordinates
+grain: One provider's measure for one registered series and observation date.
+business_key: [instrument_id, provider_id, observation_date]
+fields:
+  instrument_id: {type: string}
+  provider_id: {type: string}
+  provider_symbol: {type: string}
+  available_at: {type: timestamp}
+  ingested_at: {type: timestamp}
+  vintage_source: {type: string}
+  quality_status: {type: string}
+  quality_flags: {type: string, nullable: true}
+  observation_date: {type: date}
+  value: {type: decimal}
+  unit: {type: string}
+  frequency: {type: string}
+  provider_vintage_date: {type: date, nullable: true}
+  release_at: {type: timestamp, nullable: true}
+  revision_number: {type: integer, nullable: true}
+  curve_id: {type: string, nullable: true}
+  tenor: {type: string, nullable: true}
+  price_basis: {type: string, nullable: true}
+  adjusted_value: {type: decimal, nullable: true}
+measures: Source value in the registered unit. Close-only index levels use index points and the published price-index basis. No v1 mapping supplies an adjusted index value.
+dimensions: Registered series and source symbol. A Treasury mapping binds one stable instrument to its curve_id and tenor. ECB EXR dimensions identify numerator USD and denominator EUR.
+time_semantics: observation_date is the period measured. ingested_at is the UTC capture timestamp. Without an official vintage, available_at is the first capture of that version. For ALFRED realtime_start the provider supplies a calendar day only. available_at uses the UTC start of that vintage day for daily queries. release_at stays absent unless the source supplies its actual time.
+missing_values: Omit absent observations, empty curve cells and FRED dots. Never substitute zero. Unavailable adjusted prices, release times and vintage dates are null.
+provenance: provider_id and provider_symbol identify the input. Source runs and archived bytes are referenced by the release.
+deduplication: Within a provider and business key compare values, coordinates, quality-independent metadata and official vintage. Keep the first capture of each consecutive unchanged version. Append corrections and retain earlier versions.
+quality_rules: [registered_mapping, finite_decimal, registry_unit_and_frequency, curve_coordinates, availability_basis]
+mapping: config/instruments.yaml
+fixtures: [tests/fixtures/ecb_exr.csv, tests/fixtures/fred_observations.json, tests/fixtures/ny_fed_rates.json, tests/fixtures/treasury_yield_curve.xml, tests/fixtures/fred_index_close.json]
+partition:
+  layout: unpartitioned
+  date_field: observation_date
+  rationale: Each admitted series contributes at most a few observations per business day. Small files per series or month add overhead.
