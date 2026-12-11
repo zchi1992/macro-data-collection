@@ -63,6 +63,7 @@ class TreasuryAdapter:
             observation_end=end,
         )
         records: list[SeriesObservation] = []
+        missing: list[date] = []
         try:
             for response in responses:
                 records.extend(
@@ -73,13 +74,14 @@ class TreasuryAdapter:
                         start=start,
                         end=end,
                         fetched_at=fetched_at,
+                        missing=missing,
                     )
                 )
         except ProviderSchemaError as error:
             error.attach_raw(raw)
             raise
         records.sort(key=lambda item: item.observation_date)
-        return SeriesObservationBatch(raw=raw, records=records)
+        return SeriesObservationBatch(raw=raw, records=records, missing_periods=missing)
 
     def fetch_incremental(
         self,
@@ -99,6 +101,7 @@ class TreasuryAdapter:
         start: date,
         end: date,
         fetched_at: datetime,
+        missing: list[date],
     ) -> list[SeriesObservation]:
         try:
             root = ElementTree.fromstring(content)
@@ -109,15 +112,18 @@ class TreasuryAdapter:
             fields = {child.tag.rsplit("}", 1)[-1]: child.text for child in properties}
             date_raw = fields.get("NEW_DATE") or fields.get("Date")
             value_raw = fields.get(mapping.provider_symbol)
-            if not date_raw or value_raw in (None, ""):
+            if not date_raw:
                 continue
             try:
                 observation_date = datetime.fromisoformat(date_raw.replace("Z", "+00:00")).date()
+                if not start <= observation_date <= end:
+                    continue
+                if value_raw in (None, ""):
+                    missing.append(observation_date)
+                    continue
                 value = Decimal(value_raw)
             except (ValueError, InvalidOperation) as error:
                 raise ProviderSchemaError(f"Invalid Treasury row: {fields!r}") from error
-            if not start <= observation_date <= end:
-                continue
             records.append(
                 SeriesObservation(
                     instrument_id=instrument.instrument_id,

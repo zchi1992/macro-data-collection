@@ -1,0 +1,326 @@
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from asset_data.contracts import load_contract, standardize_record
+from asset_data.domain import MarketBar
+from asset_data.ingestion.file_import import ImportMapping
+from asset_data.ingestion.runtime import ApiInput, CollectionRunner, FileInput
+from asset_data.registry import load_registry
+from asset_data.settings import Settings
+from asset_data.storage.catalog import DatasetRelease, ReleaseCatalog
+from asset_data.storage.object_store import MemoryObjectStore
+from asset_data.storage.parquet import write_partitions
+from quant_data_client import QuantDataClient
+
+DAY = date(2026, 7, 1)
+INGESTED = datetime(2026, 7, 3, tzinfo=UTC)
+SERIES = "series_observations"
+
+
+def observation(value=12, *, ingested_at=INGESTED, **overrides):
+    return {
+        "instrument_id": "FX_EURUSD",
+        "provider_id": "ecb",
+        "provider_symbol": "EXR/D.USD.EUR.SP00.A",
+        "observation_date": DAY,
+        "unit": "USD_per_EUR",
+        "frequency": "daily",
+        "value": Decimal(str(value)),
+        "available_at": ingested_at,
+        "ingested_at": ingested_at,
+        "vintage_source": "ingestion_snapshot",
+        "quality_status": "valid",
+        **overrides,
+    }
+
+
+def publish(store, release_id, rows, *, dataset=SERIES, previous=None, registry=None, **kwargs):
+    registry_key = None
+    if registry:
+        registry_key = f"catalog/registry/{registry.version}.json"
+        store.put_immutable(registry_key, registry.model_dump_json().encode(), {})
+    files = write_partitions(store, load_contract(dataset, 1), rows)
+    release = DatasetRelease(
+        release_id=release_id,
+        dataset_id=dataset,
+        files=[*(previous.files if previous else []), *files],
+        parent_release_id=previous.release_id if previous else None,
+        registry_key=registry_key,
+        **kwargs,
+    )
+    ReleaseCatalog(store).publish(dataset, release)
+    return release
+
+
+def test_snapshot_visible_only_after_ingestion():
+    store = MemoryObjectStore()
+    publish(store, "initial", [observation()])
+    client = QuantDataClient(store, release_id="initial")
+    before = client.get_series_history(["FX_EURUSD"], DAY, DAY, date(2026, 7, 2))
+    after = client.get_series_history(["FX_EURUSD"], DAY, DAY, date(2026, 7, 3))
+    assert before.empty and after["value"].tolist() == [12]
+    assert before.columns.tolist() == after.columns.tolist()
+    assert after.columns[-3:].tolist() == ["provider", "provider_priority", "vintage_rank"]
+    assert after.attrs == {"dataset_id": SERIES, "release_id": "initial", "contract_version": 1}
+
+
+def test_pinned_history_and_latest_preserve_versions_after_new_publication():
+    store = MemoryObjectStore()
+    first = publish(store, "first", [observation()])
+    pinned = QuantDataClient(store, release_id="first")
+    latest = QuantDataClient(store)
+    assert latest.get_latest_series()["value"].tolist() == [12]
+    later = datetime(2026, 7, 5, tzinfo=UTC)
+    publish(store, "second", [observation(13, ingested_at=later)], previous=first)
+    assert pinned.get_latest_series()["value"].tolist() == [12]
+    assert latest.get_latest_series()["value"].tolist() == [13]
+    revisions = latest.get_series_revisions("FX_EURUSD", DAY)
+    assert revisions["version_no"].tolist() == [1, 2]
+    assert revisions["is_current"].tolist() == [False, True]
+    assert revisions["valid_to"].iloc[0] == later
+    assert len(set(revisions["record_hash"])) == 2
+
+
+def test_projection_prunes_date_bounds_and_filters_quarantine(monkeypatch):
+    store = MemoryObjectStore()
+    first = publish(store, "first", [observation(observation_date=date(2026, 6, 1))])
+    publish(
+        store,
+        "second",
+        [
+            observation(),
+            observation(
+                999, ingested_at=datetime(2026, 7, 4, tzinfo=UTC), quality_status="quarantined"
+            ),
+        ],
+        previous=first,
+    )
+    get = store.get
+
+    def get_selected(key):
+        assert key != first.files[0].key, "read a partition outside the requested date range"
+        return get(key)
+
+    monkeypatch.setattr(store, "get", get_selected)
+    client = QuantDataClient(store)
+    result = client.get_series_history(["FX_EURUSD"], DAY, DAY, columns=["value", "provider_id"])
+    assert result.to_dict("records") == [{"value": 12, "provider_id": "ecb"}]
+    assert client.get_series_history([], DAY, DAY).empty
+    with pytest.raises(ValueError, match="column"):
+        client.get_series_history(["FX_EURUSD"], DAY, DAY, columns=["typo"])
+
+
+def test_freshness_and_instrument_list_use_pinned_registry_and_outcomes():
+    store = MemoryObjectStore()
+    registry = load_registry(Path("config"))
+    registry.instrument("FX_EURUSD").display_name_en = "Pinned name"
+    release = publish(
+        store,
+        "partial",
+        [observation()],
+        registry=registry,
+        outcomes={
+            "ecb": {"status": "success", "instrument_id": "FX_EURUSD", "last_success_at": INGESTED},
+            "wind": {"status": "failed", "instrument_id": "FX_EURUSD", "missing_ranges": ["July"]},
+        },
+    )
+    client = QuantDataClient(store, release_id=release.release_id)
+    instruments = client.list_instruments(asset_class="fx", availability_status="verified")
+    eur = instruments.set_index("instrument_id").loc["FX_EURUSD"]
+    assert eur["display_name_en"] == "Pinned name"
+    assert eur["default_provider_id"] == "ecb"
+    fresh = client.get_freshness(["FX_EURUSD"]).iloc[0]
+    assert fresh["latest_observation_date"] == DAY
+    assert fresh["latest_ingested_at"] == INGESTED
+    assert fresh["source_outcomes"]["wind"]["missing_ranges"] == ["July"]
+    assert fresh["source_outcomes"]["ecb"]["last_success_at"] == INGESTED
+
+
+def test_provider_vintage_available_before_backfill_and_ranked_by_provider_date():
+    store = MemoryObjectStore()
+    rows = [
+        observation(
+            value,
+            instrument_id="RATE_US_SOFR",
+            provider_id="fred",
+            provider_symbol="SOFR",
+            unit="percent",
+            vintage_source="provider",
+            provider_vintage_date=available.date(),
+            available_at=available,
+            ingested_at=datetime(2026, 12, 1, tzinfo=UTC),
+        )
+        for value, available in [(13, datetime(2026, 8, 1, tzinfo=UTC)), (12, INGESTED)]
+    ]
+    publish(store, "official", rows)
+    client = QuantDataClient(store)
+    assert client.get_series_history(["RATE_US_SOFR"], DAY, DAY, date(2026, 7, 10))[
+        "value"
+    ].tolist() == [12]
+    assert client.get_latest_series()["value"].tolist() == [13]
+
+
+def test_market_history_retains_optional_prices_and_latest_filters_by_instrument():
+    store = MemoryObjectStore()
+    contract = load_contract("market_bars", 1)
+    bars = [
+        standardize_record(
+            contract,
+            MarketBar(
+                instrument_id="CRYPTO_BTCUSD",
+                provider_id="coinbase",
+                provider_symbol="BTC-USD",
+                session_date=date(2026, 7, day),
+                bar_time_utc=datetime(2026, 7, day, tzinfo=UTC),
+                close=Decimal(close),
+                open=Decimal(close),
+                high=Decimal(close),
+                low=Decimal(close),
+                volume=Decimal("1234.5"),
+                currency="USD",
+                price_type="spot",
+            ),
+            ingested_at=INGESTED,
+        )
+        for day, close in [(1, 108), (2, 109)]
+    ]
+    publish(store, "bars", bars, dataset="market_bars")
+    client = QuantDataClient(store)
+    history = client.get_market_history(["CRYPTO_BTCUSD"], DAY, DAY)
+    assert history["close"].tolist() == [108]
+    assert history["adjusted_close"].isna().all()
+    assert client.get_latest_market(["CRYPTO_BTCUSD"])["close"].tolist() == [109]
+    assert client.get_latest_market(["CRYPTO_ETHUSD"]).empty
+
+
+def test_later_incremental_snapshot_supersedes_official_vintage():
+    store = MemoryObjectStore()
+    shared = dict(
+        instrument_id="RATE_US_SOFR", provider_id="fred", provider_symbol="SOFR", unit="percent"
+    )
+    rows = [
+        observation(12, **shared, vintage_source="provider", provider_vintage_date=INGESTED.date()),
+        observation(13, **shared, ingested_at=datetime(2026, 7, 6, tzinfo=UTC)),
+    ]
+    publish(store, "mixed-vintages", rows)
+    client = QuantDataClient(store)
+    assert client.get_latest_series()["value"].tolist() == [13]
+    assert client.get_series_history(["RATE_US_SOFR"], DAY, DAY, date(2026, 7, 4))[
+        "value"
+    ].tolist() == [12]
+
+
+def test_correction_to_same_official_vintage_is_visible_only_since_capture():
+    store = MemoryObjectStore()
+    shared = dict(
+        instrument_id="RATE_US_SOFR",
+        provider_id="fred",
+        provider_symbol="SOFR",
+        unit="percent",
+        vintage_source="provider",
+        provider_vintage_date=INGESTED.date(),
+        available_at=INGESTED,
+    )
+    publish(
+        store,
+        "correction",
+        [
+            observation(12, **shared),
+            observation(13, **shared, ingested_at=datetime(2026, 9, 1, tzinfo=UTC)),
+        ],
+    )
+    client = QuantDataClient(store)
+    assert client.get_series_history(["RATE_US_SOFR"], DAY, DAY, date(2026, 8, 31))[
+        "value"
+    ].tolist() == [12]
+    assert client.get_latest_series()["value"].tolist() == [13]
+
+
+def test_vintage_metadata_does_not_disclose_a_later_correction():
+    store = MemoryObjectStore()
+    later = datetime(2026, 7, 10, tzinfo=UTC)
+    publish(store, "corrected", [observation(12), observation(13, ingested_at=later)])
+    client = QuantDataClient(store, release_id="corrected")
+    before = client.get_series_history(["FX_EURUSD"], DAY, DAY, date(2026, 7, 9))
+    assert before[["value", "version_no", "is_current"]].values.tolist() == [[12, 1, True]]
+    assert before["valid_to"].isna().all()
+    revisions = client.get_series_revisions("FX_EURUSD", DAY)
+    assert revisions["is_current"].tolist() == [False, True]
+    assert revisions.iloc[0]["valid_to"] == later
+
+
+def test_pinned_release_obeys_historical_provider_priority():
+    store = MemoryObjectStore()
+    registry = load_registry(Path("config"))
+    registry.mapping_for("RATE_US_SOFR", "fred").priority = 0
+    registry.mapping_for("RATE_US_SOFR", "fred").valid_from = date(2026, 7, 2)
+    rows = [
+        observation(
+            value,
+            instrument_id="RATE_US_SOFR",
+            provider_id=provider,
+            provider_symbol=symbol,
+            unit="percent",
+            observation_date=date(2026, 7, day),
+        )
+        for value, provider, symbol in [(12, "ny_fed", "525"), (13, "fred", "SOFR")]
+        for day in (1, 2)
+    ]
+    publish(store, "priority", rows, registry=registry)
+    history = QuantDataClient(store).get_series_history(["RATE_US_SOFR"], DAY, date(2026, 7, 2))
+    assert history["provider_id"].tolist() == ["ny_fed", "fred"]
+    assert history["value"].tolist() == [12, 13]
+
+
+def test_freshness_retains_previous_instrument_outcome_for_the_same_provider():
+    store = MemoryObjectStore()
+    publish(
+        store,
+        "two-streams",
+        [observation()],
+        outcomes={
+            "fred": {
+                "status": "success",
+                "instrument_id": "RATE_US_SOFR",
+                "by_instrument": {
+                    "RATE_US_SOFR": {"status": "success", "last_success_at": INGESTED.isoformat()},
+                    "CREDIT_US_IG_OAS": {"status": "failed", "missing_ranges": ["July"]},
+                },
+            }
+        },
+    )
+    result = QuantDataClient(store).get_freshness(["CREDIT_US_IG_OAS"])
+    assert result.iloc[0]["source_outcomes"]["fred"]["status"] == "failed"
+
+
+def test_pinned_reader_reports_both_fixture_sources_after_partial_import(tmp_path):
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    mapping = ImportMapping.from_yaml(Path("config/import_mappings/wind.yaml")).model_copy(
+        update={"authorized": True, "admitted": True}
+    )
+    sample = tmp_path / "synthetic-wind.csv"
+    sample.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.2,USD_per_EUR\n")
+    wind = FileInput(sample, mapping)
+    first = runner.ingest(SERIES, [wind], DAY, DAY, "wind-fixture", INGESTED)
+    sample.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,invalid,9,USD_per_EUR\n")
+    second = runner.ingest(
+        SERIES,
+        [wind, ApiInput("ecb", "FX_EURUSD")],
+        DAY,
+        DAY,
+        "partial-fixture",
+        datetime(2026, 7, 4, tzinfo=UTC),
+    )
+    assert QuantDataClient(store, release_id=first.release_id).get_latest_series()[
+        "value"
+    ].tolist() == [Decimal("1.2")]
+    client = QuantDataClient(store, release_id=second.release_id)
+    assert client.get_latest_series()["value"].tolist() == [Decimal("1.175")]
+    statuses = client.get_freshness(["FX_EURUSD"]).iloc[0]["source_outcomes"]
+    assert statuses["ecb"]["status"] == "success"
+    assert statuses["wind"]["status"] == "failed"
+    assert statuses["wind"]["last_success_at"] == INGESTED

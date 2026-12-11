@@ -6,8 +6,57 @@ This file combines shared bot PR guidance with the workflows installed in this r
 | --- | --- | --- | --- |
 | [CI](../../../.github/workflows/ci.yml) | Push and pull request | Python 3.13 and PostgreSQL 18. Check frozen dependencies, the lockfile, workflow YAML, Markdown links and template parity. Run Ruff, Pyright, the database upgrade, registry sync and pytest. | Read-only repository token and disposable test database |
 | [Bot PR](../../../.github/workflows/bot-pull-request.yml) | Manual dispatch on `main` | Open or locate a pull request from a same-repository `agent/` branch to `main`. | Repository-scoped GitHub App token |
+| [Staging collection](../../../.github/workflows/collect-data.yml) | Hourly UTC and manual dispatch | Run the scheduler on the ECB fixture by default. Live mode executes due jobs. One publisher runs at a time with a 25-minute timeout. | Read-only repository token, staging bucket writer, live FRED key |
 
 The bot workflow comes from [coding-agent-configs/templates/github/bot-pull-request.yml](https://github.com/zchi1992/coding-agent-configs/blob/main/templates/github/bot-pull-request.yml). CI compares it with the [installed reference copy](../templates/github/bot-pull-request.yml). CI also compares the [repository PR template](../../../.github/PULL_REQUEST_TEMPLATE.md) with its [shared copy](../templates/github/PULL_REQUEST.md). Templates under `.agent/shared/templates/` are inert.
+
+## Staging collection
+
+Create the `r2-staging` environment under Settings → Environments. Set environment
+variables `ASSET_DATA_R2_ENDPOINT_URL` and `ASSET_DATA_R2_BUCKET`, and environment
+secrets `ASSET_DATA_R2_ACCESS_KEY_ID` and `ASSET_DATA_R2_SECRET_ACCESS_KEY`.
+Scope the writer to the private staging bucket. The fixture reads the checked-in
+ECB response and requires no provider credentials. The FRED adapter uses
+`ASSET_DATA_FRED_API_KEY` when live collection is authorized.
+
+After the workflow reaches the default branch, enable Actions, select **Staging
+collection → Run workflow**, and inspect the summary for the bucket, full object
+key and status counts. Read the reported JSON with staging reader credentials.
+The first run publishes the July 1 ECB release under `fixtures/schedule/`.
+Hourly replays of that date record a skipped checkpoint and a fresh run report.
+If publication was interrupted after the pointer advanced, a replay looks up
+the stable task key in the published release history and repairs the checkpoint.
+
+For a deliberate catalog rollback, pause publishers and retain both the old
+head ID and the verified ancestor ID. After restoring the pointer, run
+`uv run asset-data schedule repair --dataset DATASET --from-release OLD_HEAD --restored-release RESTORED_HEAD`
+with the same bucket credentials and fixture flag as the original run. This
+compares both manifest histories and requeues precisely the missing targets.
+Repeat the repair if interrupted and resume scheduling after it finishes.
+Replays run in the configured catch-up batch size even when the lost range
+extends beyond the ordinary overlap.
+
+Run the same check from a checkout with
+`uv run asset-data schedule run --fixture --now 2026-07-01T21:30:00Z`. Add
+`--offline` to run against a new in-memory store. Preview uses local configuration
+and optional `--state` JSON with a `streams` mapping keyed by
+`provider_id/dataset_id/instrument_id`. Each value is the object from its
+`ops/checkpoints/` key.
+
+The dataset schedule sets release windows, calendars, retry intervals and
+bounded overlap. Treasury and NY Fed use the SIFMA US government securities
+market calendar, including Columbus Day, Veterans Day and date-specific
+Good Friday sessions. On its first invocation a stream starts at the current target.
+Following an outage it catches up from its checkpoint in bounded chunks.
+Unpublished periods stay pending across missed wakeups and retry deadlines.
+Each attempt records its next retry. An interrupted attempt has a one-hour lease
+to allow an active publisher to finish before a second invocation fetches data.
+
+After verifying the staging probe and fixture read-back, set environment variables
+`ASSET_DATA_R2_STAGING_ACCEPTED=true` and `COLLECTION_MODE=live` to run due
+provider jobs using the current time. Set environment secret `ASSET_DATA_FRED_API_KEY`
+for the FRED stream. Live releases use the configured bucket root. To resume
+the staging fixture set `COLLECTION_MODE=fixture`.
 
 ## Bot PR prerequisites and operation
 

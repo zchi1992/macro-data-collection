@@ -1,5 +1,28 @@
 # Architecture
 
+## Source-backed dataset admission
+
+1. Identify what one fact measures and which fields uniquely identify it across time.
+2. Inspect representative source bytes, observation dates, publication information, units,
+   revision markers and missing values. Record the evidence and usage-rights status in the source matrix.
+3. Compare with an admitted contract, including quotation direction, time basis and return methodology.
+4. Register a canonical instrument or map a compatible provider symbol. Record the approved
+   contract ID and version separately from the provider's endpoint dataset name.
+5. For a different grain or meaning, review the new contract and prove it with fixtures before
+   publishing. Start from the example in `config/contracts/template.yaml`. Admitted definitions
+   live at `config/contracts/<dataset_id>/v<version>.yaml`.
+
+Provider adapters interpret the original response. `standardize_record` binds the parsed fact
+to registered coordinates and `validate_record` checks the versioned field types, dimensions,
+units and timestamps before publication. An incompatible input remains raw until its mapping or
+contract is reviewed. A compatible nullable addition requires testing old files and readers.
+A changed key, unit or time definition requires an explicit version or dataset decision.
+A corrected value follows the existing contract and retains the prior data version.
+
+The scalar contract stores a Treasury point as a separate series with explicit curve and tenor.
+The market-bar contract covers UTC daily spot candles at the named venue. Select the contract by
+record meaning and key. Business topic and polling frequency alone cannot identify a record family.
+
 ## 责任边界
 
 ```text

@@ -1,13 +1,64 @@
-market:
-  timezone: America/New_York
-  calendar: XNYS
-  delay_after_close_minutes: 60
-  retry_delays_minutes: [30, 60, 120]
-  maximum_wait_minutes: 360
-  lookback_sessions: 7
-crypto:
-  timezone: UTC
-  daily_cutoff: "00:00"
-  delay_after_cutoff_minutes: 15
-source_poll_interval_minutes: 30
+# Times denote the first polling opportunity, not an official publication timestamp.
+policies:
+  market: &market
+    timezone: America/New_York
+    calendar: XNYS
+    delay_after_close_minutes: 60
+    release_window_minutes: 360
+    poll_minutes: 30
+    retry_delays_minutes: [30, 60, 120]
+    deadline_minutes: 360
+    lookback_days: 12
+    catchup_limit: 7
+  crypto: &crypto
+    timezone: UTC
+    calendar: 24/7
+    earliest_check: "00:15"
+    target_lag_days: 1
+    release_window_minutes: 60
+    poll_minutes: 30
+    retry_delays_minutes: [30, 60, 120]
+    deadline_minutes: 360
+    lookback_days: 2
+    catchup_limit: 7
+
+streams:
+  - schedule: {<<: *market, provider_id: fred, dataset_id: series_observations}
+    instruments: [EQ_US_SP500, CREDIT_US_IG_OAS, CREDIT_US_HY_OAS, CMD_WTI]
+  - schedule:
+      provider_id: fred
+      dataset_id: series_observations
+      timezone: America/New_York
+      calendar: SIFMA_US
+      release_lag_sessions: 1
+      earliest_check: "17:00"
+      lookback_days: 12
+    instruments: [RATE_US_SOFR]
+  - schedule:
+      provider_id: us_treasury
+      dataset_id: series_observations
+      timezone: America/New_York
+      calendar: SIFMA_US
+      earliest_check: "17:00"
+      lookback_days: 12
+    instruments: [RATE_US_TSY_3M, RATE_US_TSY_2Y, RATE_US_TSY_5Y, RATE_US_TSY_10Y, RATE_US_TSY_30Y]
+  - schedule:
+      provider_id: ny_fed
+      dataset_id: series_observations
+      timezone: America/New_York
+      calendar: SIFMA_US
+      release_lag_sessions: 1
+      earliest_check: "08:15"
+      lookback_days: 12
+    instruments: [RATE_US_SOFR]
+  - schedule:
+      provider_id: ecb
+      dataset_id: series_observations
+      timezone: Europe/Berlin
+      calendar: TARGET
+      earliest_check: "16:00"
+      lookback_days: 7
+    instruments: [FX_EURUSD]
+  - schedule: {<<: *crypto, provider_id: coinbase, dataset_id: market_bars}
+    instruments: [CRYPTO_BTCUSD, CRYPTO_ETHUSD]
 

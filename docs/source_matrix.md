@@ -19,6 +19,37 @@
 
 ## Per-series decisions
 
+### Standard dataset admission
+
+Endpoint verification and permission to cache a specific source are tracked above and in the
+per-series tables. A contract mapping also requires an identified grain, unit, time basis and
+representative response. The registry records each admitted contract ID and version in
+`transform_json`. Fixture values exercise the transformation and do not grant redistribution rights.
+
+| Topic and record family | One row and sample in `tests/fixtures/` | Cadence, volume and revisions | Standard dataset decision |
+|---|---|---|---|
+| FX reference rate, scalar | One EXR series key on one published date. `ecb_exr.csv` supplies key, frequency, currencies and reference-rate type independently of its value. | One observation per business day. Keep changed captures. | `series_observations/v1`. On July 1 the numerator is USD, denominator EUR, and value 1.1750. Reject a mismatched key, currency, frequency or unit. |
+| Overnight funding, scalar | NY Fed SOFR effective date and percentRate. `ny_fed_rates.json` also contains EFFR, which belongs to another measure. | One value per business day plus occasional corrections. Keep revision indicator and first capture. | Reuse `series_observations/v1` with unit percent. |
+| Credit, funding and oil spot, scalar | One FRED series ID and observation date per value. `fred_observations.json` exercises a missing measure and two ALFRED vintage dates. | Generally daily, including source-specific revisions. Limit lookback to configured windows. | Reuse `series_observations/v1` with registered units and provider-specific vintages. DEXUSEU is a New York noon buying rate. Its fallback mapping needs a separate methodology review before standard publication as EUR/USD. |
+| Equity index level, scalar | The SP500 daily published close. `fred_index_close.json` is a synthetic example of the FRED close-only response shape. | At most one daily close, with provider history and licensing limits. | Reuse `series_observations/v1`; store index points and the published price-index basis. Adjusted value stays null. Review a source with additional price series before extending this mapping. |
+| U.S. par yields, curve points | `treasury_yield_curve.xml` gives one dated value for BC_10YEAR. A registered tenor is a series within US_TREASURY_PAR. | Up to five registered points per business day. Historical tenors can be absent. Retain corrections. | Reuse `series_observations/v1` because each series maps to exactly one curve and tenor. Store both dimensions in the row. July 1 has 4.25 percent at 10Y and no 2Y fact. |
+| Crypto spot, interval market data | `coinbase_candles.json` returns a bucket per product and venue with epoch start, low, high, open, close and base-asset volume. | At most one daily bucket per product in this mapping. Limited overlap captures rare changes. Empty buckets may be absent. | Separate `market_bars/v1`. BTC-USD and ETH-USD share interval, price and volume semantics. The first test bucket opens at 102, closes at 108 and trades 1234.5 base units. |
+| Wind manual export, content-dependent | Synthetic EURUSD.FX example only. A real export needs its field definitions, pricing source, observation calendar, sample and data-use authorization. | Export-specific coverage and revisions. | Open for actual exports. The synthetic scalar mapping is manual-only; enable a private import only after checking the actual export and rights. |
+
+### Candidates requiring evidence
+
+| Family | Candidate grain and evidence needed |
+|---|---|
+| Master data and terms | One identified listing or contract over its effective interval. Obtain authoritative identity, effective dates, expiry and multiplier definitions. |
+| Relationships and membership | One classification or index-to-member link over an effective period. Establish full-snapshot versus delta coverage and weighting rules before deriving exits. |
+| Scalar observations | Sector index levels can share the scalar contract after confirming price versus total return, index identity, currency, calendar, units and revision basis. |
+| Interval market data | Equity OHLC and each supplied adjusted series require samples, adjustment conventions, trading session boundaries and rights. |
+| Curves and cross sections | Additional curve definitions require documented methodology, coordinate identity and missing-point conventions. |
+| Disclosed facts | One entity, measure and reporting instant or period. Establish units, disclosure availability, restatement identity and authorization. |
+
+Tick trades, quotes and state-change/event feeds remain on the roadmap. Their schemas and
+partition policies await source samples.
+
 Fields not repeated below inherit authentication, rate limit, cost, licence and revision behavior from the
 provider profile. History is verified endpoint capability, not a promise that every observation exists.
 

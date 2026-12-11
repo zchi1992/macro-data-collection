@@ -46,14 +46,23 @@ The highest priorities are data contracts, recoverable R2 publication, partition
 
 
 - [x] (2026-12-11) Revised the seven implementation tasks and their acceptance checks using Superpowers writing-plans and the ExecPlan rules in `coding-agent-configs/.agent/PLANS.md`.
-- [x] (2026-12-11) Defined the classification, contract admission criteria, and storage layout in this plan. The contracts and storage implementation are pending.
-- [ ] Complete milestone 1, contracts, R2 publication, and scheduling (Tasks 1–3).
-- [ ] Complete milestone 2, collection and direct readers (Tasks 4–5).
-- [ ] Complete milestone 3, historical migration and reconciliation (Task 6).
+- [x] (2026-12-11) Defined the classification, contract admission criteria, and storage layout in this plan.
+- [x] (2026-12-11) Ran the initial checks at `51f3787`. The lockfile, Ruff, Pyright, 19 unit tests and three PostgreSQL 18 integration tests passed.
+- [x] (2026-12-11) Milestone 1 fixture acceptance passed. The contract tests preserve the ECB quote, the Treasury curve coordinate and the Coinbase UTC bar. The storage and scheduler tests cover file layout changes, stale writers, interrupted publication and checkpoint repair.
+- [x] (2026-12-11) Published the ECB fixture to a disposable HTTP S3 store through the staging workflow's CLI command. Replaying the same clock skipped the checkpointed job. A separately installed wheel read the pinned 2026-07-01 value of 1.1750 USD per EUR.
+- [ ] Run the writer probe against the private Cloudflare staging bucket, dispatch the staging fixture workflow, and read the reported key with the staging reader credential (Tasks 2–3).
+- [x] (2026-12-11) Milestone 2 fixture acceptance passed. All five API adapters publish sample data through the object store. An authorized synthetic Wind file and an ECB fixture share the scalar contract. Tests read a pinned mixed-source release and verify that a subsequent failed import retains its last successful timestamp.
+- [ ] Accept the production feed mappings and authorized Wind export after the owner verifies staging (Tasks 4–5).
+- [x] (2026-12-11) Restored a disposable PostgreSQL dump, ran the dry run, wrote its staged copy to a local HTTP S3 service and ran read-only verification. Both runs produced identical reconciliation reports (Task 6).
+- [ ] Run the migration against the owner's complete restored database and matching raw archive in private staging. Retain the reconciliation report and get cutover acceptance (Task 6).
 - [ ] Complete milestone 4, naming and compatibility (Task 7).
 
 ## Surprises & Discoveries
 
+
+The previous collector created four legacy versions for two ECB business keys in the dump rehearsal, including a second capture for an unchanged observation. The migration preserves those legacy versions and the raw bytes. In new ingestion, repeated identical source content shares its first availability.
+
+Some legacy FRED requests recorded a provider vintage even when the request did not establish one. The migration checks the archived request parameters and reports ambiguous records for review. Original SQL rows and raw bytes are kept for reconciliation.
 
 The current repository already has `.github/workflows/ci.yml` and `.github/workflows/bot-pull-request.yml`. CI initializes PostgreSQL 18 and runs the full suite. The bot workflow matches the adopted shared template. Migration must account for these installed workflows instead of assuming initial onboarding.
 
@@ -61,6 +70,8 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
+
+On 2026-12-11 the implementation used an additive task branch. PostgreSQL, its explicit reader connection and the existing commands remain available during staging. The historical reconciliation and owner cutover gates still determine when these paths can be retired. The repository and distribution retain their current names until Task 7.
 
 On 2026-12-11 the owner selected a single progress checklist. Each task uses numbered test, implementation, verification, and commit steps. Update the four living sections at each milestone so a new contributor can resume from this file.
 
@@ -71,7 +82,11 @@ Retain raw batches and all objects referenced by published releases. Market and 
 ## Outcomes & Retrospective
 
 
-This revision records the migration design and its acceptance criteria. Runtime migration remains pending. A completed milestone must record the observed commands, outputs, remaining limitations, and rollback evidence here before its PR is handed to the owner.
+The staging CLI on the disposable S3 service produced one publication followed by one checkpoint skip. A separate consumer environment, outside the checkout, loaded the packaged contracts and read the pinned release. The storage probe verified read-back, rejected an obsolete ETag and deleted only its temporary key. Repeat on private R2 with `uv run python scripts/verify_r2_staging.py EXPECTED_BUCKET`.
+
+The dump rehearsal used the pre-migration collector and two local ECB payloads. PostgreSQL 18 restored all nine tables. Two business keys, four canonical versions, two raw hashes, and eight current, revision and point-in-time comparisons reconciled. The staging writer and read-only verifier produced byte-identical JSON reports. These samples establish the verification procedure. The owner's archive and private staging bucket are still needed to measure coverage of the actual history.
+
+The checkout passed `uv lock --check`, `uv run ruff check .`, `uv run pyright`, both repository workflow/documentation validators, and all 123 tests with disposable PostgreSQL 18. The final reconciliation checked every current selection and version identity as well as the eight sample queries. The all-key comparison holds one dataset's projected rows in memory; size the rehearsal machine for the restored history.
 
 ## Context, scope, and recovery
 
@@ -349,9 +364,11 @@ The migration is accepted when all existing sources collect and publish through 
 ## Revision note
 
 
+Implemented the pre-cutover paths on the migration branch and recorded the fixture, dump-restore and installed-client evidence. GitHub listed only the bot pull request environment during this rehearsal. The staging workflow and production naming milestones require owner-side setup and acceptance.
+
 Added R2 subscription, private staging bucket setup, scoped writer and reader credentials, GitHub Actions environment wiring and a disposable staging probe on 2026-12-11. These instructions define the operator handoff for Tasks 2 and 3. Live provisioning and verification remain pending.
 
 
 Revised on 2026-12-11 to replace the fixed five-schema inventory with a six-family classification, evidence-based contract admission and dataset-specific R2 layouts. The scheduled publication and direct-reader tasks now share these semantics. The two future families have roadmap scope only.
 
-Previously revised on 2026-12-11 to combine the Superpowers task format with the owner's selected ExecPlan tracking rule. Each task now identifies a failing test, the behavior that makes it pass, and a verification command. All four implementation milestones remain pending.
+Previously revised on 2026-12-11 to combine the Superpowers task format with the owner's selected ExecPlan tracking rule. Each task identifies a failing test, the behavior that makes it pass, and a verification command. Current milestone status is recorded in Progress.
