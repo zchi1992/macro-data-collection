@@ -19,7 +19,7 @@ from asset_data.adapters import (
 )
 from asset_data.adapters.base import ProviderAdapter, request_windows
 from asset_data.adapters.http import ResilientHttpClient
-from asset_data.domain import MarketBar, SeriesObservation
+from asset_data.domain import MarketBar, SeriesObservation, SeriesObservationBatch
 from asset_data.ingestion.file_import import ImportMapping, import_file, parse_file
 from asset_data.registry.loader import Registry
 from asset_data.settings import Settings
@@ -166,10 +166,13 @@ def read_source(
         adapter = adapters[provider]
         evidence.parser_version = adapter.parser_version
         result: list[MarketBar | SeriesObservation] = []
+        absent: set[date] = set()
         for first, last in request_windows(provider, start, end):
             batch = adapter.fetch_history(mapping, instrument, first, last)
             result.extend(r for r in batch.records if first <= period_of(r) <= last)
-        return result, []
+            if isinstance(batch, SeriesObservationBatch):
+                absent.update(day for day in batch.missing_periods if first <= day <= last)
+        return result, sorted(absent)
     finally:
         client.close()
 

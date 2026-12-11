@@ -185,3 +185,70 @@ def test_historical_replay_compares_the_preceding_capture(tmp_path: Path) -> Non
         Decimal("1.30"),
         Decimal("1.20"),
     ]
+
+
+def test_late_change_restores_the_next_deduplicated_capture(tmp_path: Path) -> None:
+    from quant_data_client import QuantDataClient
+
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    path = tmp_path / "overlap.csv"
+    for offset, value in [(0, "1.20"), (2, "1.20"), (3, "1.20"), (1, "1.10")]:
+        path.write_text(f"Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,{value},USD_per_EUR\n")
+        release = runner.ingest(
+            "series_observations",
+            [FileInput(path, wind_mapping())],
+            DAY,
+            DAY,
+            str(offset),
+            NOW + timedelta(days=offset),
+        )
+        if offset == 3:
+            runner.catalog.recover(
+                "series_observations", release.release_id, expected_release_id=release.release_id
+            )
+    client = QuantDataClient(store, release_id=release.release_id)
+    for offset, expected in [(0, "1.20"), (1, "1.10"), (2, "1.20"), (3, "1.20")]:
+        history = client.get_series_history(
+            ["FX_EURUSD"], DAY, DAY, vintage=(NOW + timedelta(days=offset)).date()
+        )
+        assert Decimal(str(history.iloc[0]["value"])) == Decimal(expected)
+    latest = client.get_series_history(["FX_EURUSD"], DAY, DAY)
+    assert Decimal(str(latest.iloc[0]["value"])) == Decimal("1.20")
+    assert sum(file.row_count for file in release.files) == 3
+
+
+def test_repeat_between_late_writer_read_and_publish_forces_rebase(tmp_path, monkeypatch):
+    store = MemoryObjectStore()
+    late = CollectionRunner(store, Settings(), fixture=True)
+    repeat = CollectionRunner(store, Settings(), fixture=True)
+    path = tmp_path / "first.csv"
+    path.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.20,USD_per_EUR\n")
+    unchanged = FileInput(path, wind_mapping())
+    first = late.ingest("series_observations", [unchanged], DAY, DAY, "first", NOW)
+    other = tmp_path / "late.csv"
+    other.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.10,USD_per_EUR\n")
+    publish = late.catalog.publish
+    arrivals = []
+
+    def race(dataset, release, **kwargs):
+        if not arrivals:
+            arrivals.append(
+                repeat.ingest(dataset, [unchanged], DAY, DAY, "repeat", NOW + timedelta(days=2))
+            )
+        publish(dataset, release, **kwargs)
+
+    monkeypatch.setattr(late.catalog, "publish", race)
+    final = late.ingest(
+        "series_observations",
+        [FileInput(other, wind_mapping())],
+        DAY,
+        DAY,
+        "late",
+        NOW + timedelta(days=1),
+    )
+    assert arrivals[0].release_id == first.release_id
+    rows = sorted(
+        (r["ingested_at"], r["value"]) for f in final.files for r in read_records(store, f)
+    )
+    assert [v for _, v in rows] == [Decimal("1.20"), Decimal("1.10"), Decimal("1.20")]

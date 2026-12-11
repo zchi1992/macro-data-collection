@@ -64,6 +64,7 @@ class EcbAdapter:
             if not reader.fieldnames or not required.issubset(reader.fieldnames):
                 raise ProviderSchemaError("ECB CSV is missing required EXR dimensions or measures")
             records: list[SeriesObservation] = []
+            missing: list[date] = []
             for row in reader:
                 if row["KEY"] != f"{dataflow}.{key}" or [row[d] for d in dimensions] != key.split(
                     "."
@@ -75,10 +76,11 @@ class EcbAdapter:
                 source_unit = row.get("UNIT")
                 if source_unit and source_unit not in (quote, f"{quote} per {base}"):
                     raise ProviderSchemaError("ECB source unit conflicts with quotation dimensions")
-                if not row["OBS_VALUE"]:
-                    continue
                 try:
                     observation_date = date.fromisoformat(row["TIME_PERIOD"])
+                    if not row["OBS_VALUE"]:
+                        missing.append(observation_date)
+                        continue
                     value = Decimal(row["OBS_VALUE"])
                 except (ValueError, InvalidOperation, KeyError) as error:
                     raise ProviderSchemaError(f"Invalid ECB observation: {row!r}") from error
@@ -101,7 +103,7 @@ class EcbAdapter:
             raise
         except UnicodeDecodeError as error:
             raise ProviderSchemaError("ECB returned invalid UTF-8", raw_response=raw) from error
-        return SeriesObservationBatch(raw=raw, records=records)
+        return SeriesObservationBatch(raw=raw, records=records, missing_periods=missing)
 
     def fetch_incremental(
         self,

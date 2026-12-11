@@ -16,13 +16,25 @@ type Row = dict[str, Any]
 
 class ReleaseWindow:
     def __init__(
-        self, contract: DatasetContract, committed: Iterable[Row], batches: Iterable[list[Row]]
+        self,
+        contract: DatasetContract,
+        committed: Iterable[Row],
+        batches: Iterable[list[Row]],
+        repeats: Iterable[Row] = (),
     ) -> None:
         self.contract = contract
-        self.history: dict[tuple[Any, ...], list[tuple[datetime, str]]] = defaultdict(list)
+        self.history: dict[tuple[Any, ...], dict[datetime, tuple[str, Row, bool]]] = defaultdict(
+            dict
+        )
         self.peers: dict[tuple[str, date], list[Row]] = defaultdict(list)
+        for row in repeats:
+            self.history[self._key(row)][row["ingested_at"]] = (
+                fact_hash(contract, row),
+                row,
+                False,
+            )
         for row in committed:
-            self.history[self._key(row)].append((row["ingested_at"], fact_hash(contract, row)))
+            self.history[self._key(row)][row["ingested_at"]] = (fact_hash(contract, row), row, True)
             self._index_peer(row)
         for batch in batches:
             for row in batch:
@@ -41,24 +53,41 @@ class ReleaseWindow:
             row.get("provider_vintage_date"),
         )
 
-    def changes(self, batch: list[Row], quality: QualityEngine, registry: Registry) -> list[Row]:
+    def changes(
+        self, batch: list[Row], quality: QualityEngine, registry: Registry
+    ) -> tuple[list[Row], list[Row]]:
         updates: list[Row] = []
+        repeats: list[Row] = []
         for row in batch:
             captured = row["ingested_at"]
             digest = fact_hash(self.contract, row)
-            preceding = max(
-                (p for p in self.history[self._key(row)] if p[0] <= captured),
-                key=lambda p: p[0],
-                default=None,
-            )
-            if preceding and preceding[1] == digest:
+            events = self.history[self._key(row)]
+            if captured in events:
+                if events[captured][0] != digest:
+                    raise ValueError(
+                        "Conflicting facts with identical key, vintage and capture time"
+                    )
                 continue
-            if preceding and preceding[0] == captured:
-                raise ValueError("Conflicting facts with identical key, vintage and capture time")
             if self.contract.dataset_id == "series_observations":
                 row = self._check_peers(row, quality, registry)
+            before = max((at for at in events if at < captured), default=None)
+            if before is not None and events[before][0] == digest:
+                repeats.append(row)
+                continue
             updates.append(row)
-        return updates
+            after = min((at for at in events if at > captured), default=None)
+            if after is not None:
+                next_digest, next_row, published = events[after]
+                if published and next_digest == digest:
+                    raise ValueError(
+                        "Earlier capture would duplicate a published transition. "
+                        "Replay from a release preceding both captures."
+                    )
+                if not published and next_digest != digest:
+                    # This capture was a repeat before the late correction. Its value
+                    # now changes the timeline back at its original availability.
+                    updates.append(next_row)
+        return updates, repeats
 
     def _check_peers(self, row: Row, quality: QualityEngine, registry: Registry) -> Row:
         latest: dict[str, Row] = {}

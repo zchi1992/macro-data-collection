@@ -149,10 +149,10 @@ def test_same_task_reuses_winning_release_after_pointer_conflict(monkeypatch) ->
     winner = []
     publish = runner.catalog.publish
 
-    def race(dataset, release):
+    def race(dataset, release, **kwargs):
         if not winner:
             winner.append(competitor.ingest(*args, "winner", NOW, task_key=task))
-        publish(dataset, release)
+        publish(dataset, release, **kwargs)
 
     monkeypatch.setattr(runner.catalog, "publish", race)
     recovered = runner.ingest(*args, "loser", NOW, task_key=task)
@@ -198,3 +198,61 @@ def test_later_capture_cannot_change_an_earlier_official_vintages_quality() -> N
             "series_observations", [ApiInput(provider, "RATE_US_SOFR")], DAY, DAY, provider, NOW
         )
     assert read_records(runner.store, release.files[-1])[0]["quality_status"] == "valid"
+
+
+@pytest.mark.parametrize(
+    ("provider", "instrument"),
+    [
+        ("fred", "RATE_US_SOFR"),
+        ("us_treasury", "RATE_US_TSY_10Y"),
+        ("ecb", "FX_EURUSD"),
+        ("ny_fed", "RATE_US_SOFR"),
+    ],
+)
+def test_dated_missing_value_is_reported_alongside_valid_later_observation(provider, instrument):
+    import json
+    from xml.etree import ElementTree
+
+    if provider == "fred":
+        body = json.dumps(
+            {
+                "observations": [
+                    {"date": str(DAY), "value": "."},
+                    {"date": "2026-07-02", "value": "3.55"},
+                ]
+            }
+        ).encode()
+    elif provider == "ecb":
+        body = Path("tests/fixtures/ecb_exr.csv").read_bytes().replace(b"1.1750", b"")
+    elif provider == "ny_fed":
+        body = json.dumps(
+            {
+                "refRates": [
+                    {"type": "SOFR", "effectiveDate": str(DAY), "percentRate": None},
+                    {"type": "SOFR", "effectiveDate": "2026-07-02", "percentRate": 3.55},
+                ]
+            }
+        ).encode()
+    else:
+        tree = ElementTree.parse("tests/fixtures/treasury_yield_curve.xml")
+        entry = tree.getroot()[0]
+        new_entry = ElementTree.fromstring(ElementTree.tostring(entry).replace(b"07-01", b"07-02"))
+        fields = entry.find(".//{*}properties")
+        fields.remove(fields.find("{*}BC_10YEAR"))
+        tree.getroot().append(new_entry)
+        body = ElementTree.tostring(tree.getroot())
+    runner = CollectionRunner(
+        MemoryObjectStore(),
+        Settings(fred_api_key="test"),
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body)),
+    )
+    release = runner.ingest(
+        "series_observations",
+        [ApiInput(provider, instrument)],
+        date(2026, 6, 25),
+        date(2026, 7, 2),
+        "missing",
+        NOW,
+    )
+    assert release.outcomes[provider].missing_ranges == ["2026-07-01"]
+    assert sum(f.row_count for f in release.files) == 1

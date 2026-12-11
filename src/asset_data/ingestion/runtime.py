@@ -230,7 +230,7 @@ class CollectionRunner:
 
         health = SourceFreshness(self.store, dataset_id)
         for _ in range(5):
-            previous = self._latest(dataset_id)
+            previous, etag, pending_repeats = self.catalog.capture_state(dataset_id)
             if task_key and (committed := self._find_task(previous, task_key)):
                 return committed
             previous_outcomes = previous.outcomes if previous else {}
@@ -240,12 +240,19 @@ class CollectionRunner:
                 if rows and file.max_date >= start and file.min_date <= end
                 for row in read_records(self.store, file)
             )
-            window = ReleaseWindow(contract, committed, rows.values())
+            repeated_rows = (
+                row
+                for file in [*(previous.repeated_files if previous else []), *pending_repeats]
+                if rows and file.max_date >= start and file.min_date <= end
+                for row in read_records(self.store, file)
+            )
+            window = ReleaseWindow(contract, committed, rows.values(), repeated_rows)
             reviewed = dict(outcomes)
             changed: dict[str, list[Row]] = {}
+            repeated: list[Row] = []
             for provider, batch in rows.items():
                 try:
-                    updates = window.changes(batch, self.quality, self.registry)
+                    updates, duplicates = window.changes(batch, self.quality, self.registry)
                 except ValueError as error:
                     reviewed[provider] = outcomes[provider].model_copy(
                         update={
@@ -258,6 +265,7 @@ class CollectionRunner:
                     )
                     continue
                 changed[provider] = updates
+                repeated.extend(duplicates)
                 reviewed[provider] = outcomes[provider].model_copy(
                     update={
                         "rows_inserted": len(updates),
@@ -270,6 +278,7 @@ class CollectionRunner:
                 report_key = self._save_report(run_id, dataset_id, combined)
                 raise IngestionFailed(combined, report_key)
             report_key = self._save_report(run_id, dataset_id, combined)
+            receipts = write_partitions(self.store, contract, repeated, registry=self.registry)
             if (
                 previous is not None
                 and task_key is None
@@ -279,6 +288,12 @@ class CollectionRunner:
                 and health.merge(previous.outcomes, {}) == previous.outcomes
                 and _same_file_import(previous.outcomes, combined, reviewed["wind"])
             ):
+                if etag is None:
+                    raise ValueError("Expected a published release pointer")
+                try:
+                    self.catalog.acknowledge_repeats(previous, etag, receipts)
+                except WriteConflict:
+                    continue
                 return previous
             registry_key = f"catalog/registry/{self.registry.version}.json"
             self.store.put_immutable(registry_key, self.registry.model_dump_json().encode(), {})
@@ -294,6 +309,7 @@ class CollectionRunner:
                 contract_version=1,
                 parent_release_id=previous.release_id if previous else None,
                 files=files,
+                repeated_files=receipts,
                 source_runs=list(
                     dict.fromkeys([*(previous.source_runs if previous else []), run_id])
                 ),
@@ -304,7 +320,7 @@ class CollectionRunner:
                 registry_key=registry_key,
             )
             try:
-                self.catalog.publish(dataset_id, release)
+                self.catalog.publish(dataset_id, release, expected_etag=etag)
             except WriteConflict:
                 continue
             return release

@@ -128,6 +128,7 @@ class MarketBarBatch(BaseModel):
 class SeriesObservationBatch(BaseModel):
     raw: RawResponse
     records: list[SeriesObservation]
+    missing_periods: list[date] = Field(default_factory=list[date])
 
 
 def _stable_hash(value: Any) -> str:
