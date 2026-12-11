@@ -102,6 +102,58 @@ A hundred industry indexes with equivalent daily point semantics can share a con
 
 Use [SDMX structure examples](https://github.com/sdmx-twg/sdmx-ml) to identify dimensions and measures, [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard) for the contract and quality template, and [Iceberg snapshots and manifests](https://github.com/apache/iceberg/blob/main/format/spec.md) for publication semantics. These are design references. The runtime uses the project's YAML contracts, PyArrow and R2.
 
+## Enable and verify Cloudflare R2
+
+
+The account owner performs this setup before the first live storage check in Task 2. Unit tests use fixtures and a local S3-compatible store. Use a private Standard bucket for staging first. Repeat these steps with a separate production bucket and credentials at cutover.
+
+1. Sign in to the Cloudflare dashboard, select the account that will own the data, and open **Storage & databases → R2 Object Storage → Overview** (or search for **R2**). For a new subscription, complete the R2 activation and billing prompts, including a payment method if requested. Confirm the account shows the bucket creation screen. Standard includes a monthly allowance and charges for excess storage and requests. Review [R2 pricing](https://developers.cloudflare.com/r2/pricing/) before enabling collection.
+2. Select **Create bucket**, choose **Standard** as the default storage class, and create a staging bucket, for example `quant-data-staging`. Leave public access disabled, including the public development URL. Record the exact bucket name and the S3 API endpoint shown for that account and jurisdiction. For default jurisdiction it is `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`. The bucket name is a separate setting. See [Cloudflare's S3 quickstart](https://developers.cloudflare.com/r2/get-started/s3/).
+3. Under **R2 Overview → Account Details → API Tokens → Manage**, create an R2 account API token for the collector with **Object Read & Write**, scoped to the staging bucket. Copy its **Access Key ID** and one-time **Secret Access Key** into a password manager. Issue a separate **Object Read only** token for downstream readers. Create separate writer credentials for local and Actions runs so each can be rotated independently. See [R2 token permissions](https://developers.cloudflare.com/r2/api/tokens/).
+4. For local development, put the following entries in the repository's ignored `.env`. Replace the placeholders locally. Task 2 adds these settings to the application and placeholder names to `.env.example`. Configure the boto3 S3 client with region `auto`. Task 7 carries these settings to the planned `QUANT_DATA_` prefix.
+
+       ASSET_DATA_R2_ENDPOINT_URL=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+       ASSET_DATA_R2_BUCKET=quant-data-staging
+       ASSET_DATA_R2_ACCESS_KEY_ID=<staging-writer-access-key-id>
+       ASSET_DATA_R2_SECRET_ACCESS_KEY=<staging-writer-secret-access-key>
+
+5. For the collection workflow, go to the GitHub repository's **Settings → Environments**, create an environment named `r2-staging`, and enter the endpoint and bucket as environment **variables**, and the two credential values as environment **secrets**. Use the four names shown above. In Task 3 the collection job declares `environment: r2-staging` for its staging run and maps the values under its `env:` as follows. Use an equivalent production environment at cutover. The bot PR environment serves a separate purpose.
+
+       ASSET_DATA_R2_ENDPOINT_URL: ${{ vars.ASSET_DATA_R2_ENDPOINT_URL }}
+       ASSET_DATA_R2_BUCKET: ${{ vars.ASSET_DATA_R2_BUCKET }}
+       ASSET_DATA_R2_ACCESS_KEY_ID: ${{ secrets.ASSET_DATA_R2_ACCESS_KEY_ID }}
+       ASSET_DATA_R2_SECRET_ACCESS_KEY: ${{ secrets.ASSET_DATA_R2_SECRET_ACCESS_KEY }}
+
+From the repository root, run this staging probe with the local writer. Set the final argument to the exact staging bucket name chosen in step 2. It accepts an explicit expected name, compares it with the configured bucket, writes a unique object, verifies its bytes and deletes only that object. It can run before Task 2 adds boto3 to the project.
+
+    uv run --no-project --with boto3 --env-file .env python - quant-data-staging <<'PY'
+    import os
+    import sys
+    from uuid import uuid4
+
+    import boto3
+
+    env = os.environ
+    bucket = env["ASSET_DATA_R2_BUCKET"]
+    if bucket != sys.argv[1]:
+        raise SystemExit("Configured bucket does not match the expected staging bucket")
+    s3 = boto3.client(
+        "s3", region_name="auto", endpoint_url=env["ASSET_DATA_R2_ENDPOINT_URL"],
+        aws_access_key_id=env["ASSET_DATA_R2_ACCESS_KEY_ID"],
+        aws_secret_access_key=env["ASSET_DATA_R2_SECRET_ACCESS_KEY"],
+    )
+    key = f"ops/setup-probes/{uuid4().hex}"
+    s3.put_object(Bucket=bucket, Key=key, Body=b"r2-setup-ok")
+    try:
+        if s3.get_object(Bucket=bucket, Key=key)["Body"].read() != b"r2-setup-ok":
+            raise RuntimeError("Staging read-back differs")
+    finally:
+        s3.delete_object(Bucket=bucket, Key=key)
+    print(f"R2 staging read/write/delete OK: {bucket}")
+    PY
+
+Expected output is `R2 staging read/write/delete OK: <staging-bucket>`. On access or signature errors, check the account/jurisdiction endpoint, key pair, bucket scope and writer permission. For Task 3 manually dispatch the fixture collection using the staging environment. Confirm its Actions summary names the intended bucket and run-report key, then read the reported object with reader credentials. Record only the result and run link. To rotate a credential, install its replacement, repeat the corresponding check, then revoke the old token.
+
 ## R2 layout and recovery
 
 
@@ -166,7 +218,7 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 3. Test that an existing immutable object cannot be overwritten and its digest is verified on read.
 4. Drive the Parquet writer from the admitted contract. Test an unpartitioned small dataset and a year/month policy for bars. Backfill an earlier observation and verify its raw and standard keys use ingestion and trading dates respectively. Repartition a later release and read both old and new releases by manifest.
 5. Test manifest-first publication: upload files and manifest, validate them, then update `latest.json`; injected failure before pointer update leaves the previous release resolvable.
-6. Add PyArrow and boto3 dependencies, R2 endpoint/bucket/credentials settings, and local S3-compatible test configuration without storing secrets.
+6. Add PyArrow and boto3, implement the settings listed in “Enable and verify Cloudflare R2”, and keep unit tests on a local S3-compatible backend. Record the live staging probe result separately from fixture results before connecting the collector.
 7. Implement conditional pointer updates against the previously observed object version. Have two writers start from the same release. Only one may advance the pointer. The losing writer must reload the new manifest and preserve its unchanged partitions before retrying.
 8. Run `uv run pytest tests/unit/test_object_store.py tests/unit/test_release_catalog.py tests/unit/test_parquet_layout.py`; all pass.
 9. Commit as `feat: add R2 parquet release storage`.
@@ -295,6 +347,9 @@ Milestone 1 must demonstrate onboarding from the classification matrix through a
 The migration is accepted when all existing sources collect and publish through R2; a Wind sample file enters the same ETL path; latest and pinned releases are directly readable; schedule preview and GitHub Actions scheduled/manual runs work; late/missed jobs are retried from R2 state; partial success is visible; release failures never move the latest pointer; migrated history reconciles with PostgreSQL; ordinary runtime and downstream reading require no PostgreSQL; and legacy names work with deprecation warnings during the compatibility window.
 
 ## Revision note
+
+
+Added R2 subscription, private staging bucket setup, scoped writer and reader credentials, GitHub Actions environment wiring and a disposable staging probe on 2026-12-11. These instructions define the operator handoff for Tasks 2 and 3. Live provisioning and verification remain pending.
 
 
 Revised on 2026-12-11 to replace the fixed five-schema inventory with a six-family classification, evidence-based contract admission and dataset-specific R2 layouts. The scheduled publication and direct-reader tasks now share these semantics. The two future families have roadmap scope only.
