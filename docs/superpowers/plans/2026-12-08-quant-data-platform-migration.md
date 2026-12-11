@@ -1,6 +1,6 @@
 # quant-data-platform Migration Implementation Plan
 
-> **For agentic workers:** Use superpowers:executing-plans to implement this plan task by task. Each task ends with a verifiable result.
+This ExecPlan is maintained under `.agent/PLANS.md`. Keep Progress, Surprises & Discoveries, Decision Log, and Outcomes & Retrospective current throughout implementation. Apply `AGENTS.md`, `docs/agent-guidance/SDLC.md`, and `docs/GITHUB_ACTIONS.md` before changing the repository. Use isolated task branches and human-reviewed PRs.
 
 **Goal:** Migrate `macro-data-collection` into the independently usable `quant-data-platform` data platform, responsible for source ingestion, cleaning, standardization, quality control, versioned storage, and release of research datasets.
 
@@ -8,7 +8,62 @@
 
 **Tech Stack:** Python 3.13, uv, Pydantic, PyArrow/Parquet, boto3 S3-compatible R2 API, GitHub Actions, pytest, Ruff, Pyright.
 
-**Spec:** Migration decisions are captured in this plan and the accepted design in the conversation; update `docs/architecture.md` and `docs/operations.md` in Tasks 1–7 to make these decisions canonical project documentation.
+**Spec:** This document contains the migration decisions required for implementation. Update `docs/architecture.md` and `docs/operations.md` as the corresponding behavior is implemented.
+
+## Purpose / Big Picture
+
+
+Before migration, the repository is a Python cross-asset collection application with PostgreSQL canonical records, local raw archives, and a database-backed client. Its initial macro-data name understates the existing market-data scope. After migration, it becomes an independent data platform covering collection, cleaning, standardization, quality checks, private R2 storage, and versioned dataset publication. Any downstream application can read its files directly. Fundamental and index datasets receive contracts first; their collectors can be added later.
+
+The highest priorities are data contracts, recoverable R2 publication, partition layout, and scheduling. The first milestone includes Tasks 1–3 and proves publication and scheduler recovery with fixtures. The second milestone integrates collection and readers in Tasks 4–5. The third migrates historical data in Task 6. Renaming is the final milestone in Task 7, after the data path has been accepted.
+
+## Progress
+
+
+- [x] (2026-12-11) Reconciled the plan with shared guidance revision `45a1e275b2a02ba164231c9e5ffc8ce1688502fb` and the installed CI and bot PR workflows.
+- [ ] Complete milestone 1, contracts, R2 publication, and scheduling (Tasks 1–3).
+- [ ] Complete milestone 2, collection and direct readers (Tasks 4–5).
+- [ ] Complete milestone 3, historical migration and reconciliation (Task 6).
+- [ ] Complete milestone 4, naming and compatibility (Task 7).
+
+## Surprises & Discoveries
+
+
+The current repository already has `.github/workflows/ci.yml` and `.github/workflows/bot-pull-request.yml`. CI initializes PostgreSQL 18 and runs the full suite. The bot workflow matches the adopted shared template. Migration must account for these installed workflows instead of assuming initial onboarding.
+
+## Decision Log
+
+
+On 2026-12-11, adopted the shared ExecPlan structure and recorded workflow ownership locally. Repository-specific guidance takes precedence over generic guidance according to the owner's instruction. GitHub Actions performs bot PR creation using environment-scoped credentials, while collection uses its own workflow and provider/R2 credentials. This lets cloud agents request bot PRs without requiring the App private key in the coding environment.
+
+Retain raw batches and all objects referenced by published releases. Market and fundamental revisions are assumed infrequent, with bounded overlap rather than full-history refreshes. Keep provider-supplied adjusted and unadjusted prices with explicit semantics. These decisions preserve reproducibility without requiring continuous historical re-collection.
+
+## Outcomes & Retrospective
+
+
+This revision updates the implementation plan and repository guidance. Runtime migration remains pending. A completed milestone must record the observed commands, outputs, remaining limitations, and rollback evidence here before its PR is handed to the owner.
+
+## Context, scope, and recovery
+
+
+Retain the provider adapters in `src/asset_data/adapters/`, canonical identifiers and provider mappings, quality rules, deterministic fixtures, and established collection semantics. Refactor `src/asset_data/orchestration/`, storage, settings, the CLI, and `src/asset_data_client/` around object storage and manifests. Retire PostgreSQL from ordinary runtime and the old cron/launchd entry points only after equivalent behavior, migration reconciliation, and rollback copies are verified. Preserve legacy exports and compatibility wrappers for the documented transition period.
+
+A canonical ID is the project's stable instrument or series identifier; provider-specific symbols map to it through the registry. R2 is an S3-compatible object store. Parquet is a typed columnar file format. A release manifest lists the immutable files that comprise a complete dataset snapshot. A release must include unchanged partitions as well as newly written ones, so pinned reads remain complete.
+
+Store raw payloads under `raw/{provider}/{dataset}/{run_id}/{sha256}` and standard objects under `standard/{dataset}/schema=v1/year=YYYY/month=MM/{sha256}.parquet` for market bars. Sparse series use year-only partitions. Choose year-only partitions for fundamental/index records initially, using observation or effective date as defined in their schema. Preserve UTC ingestion and availability times alongside source dates. Define business keys for bars (source, instrument, interval, timestamp, adjustment), observations (source, series, observation date, vintage), facts (source, instrument, metric, period, filing/version), and index membership/weights (source, index, constituent, effective date, version).
+
+For example, `catalog/market_bars/latest.json` contains `{"release_id":"run-20261211-001","manifest_key":"catalog/market_bars/releases/run-20261211-001.json","schema_version":1}`. Readers resolve that immutable manifest once per request. Publish a complete manifest only after verifying referenced file hashes and schemas. Serialize all publishers, including manual CLI writers, using a tested lock or compare-and-swap mechanism. Prove the chosen mechanism against the configured S3-compatible backend before enabling concurrent writers. GitHub workflow concurrency alone does not serialize local processes.
+
+On retry, reuse stable task keys and compare payload hashes. Leave the prior pointer active on failure. Recovery selects a previously verified manifest and updates the pointer under the same publication guard. Keep PostgreSQL dumps and raw archives until the owner accepts reconciliation; restore the prior runtime configuration and resume the old collector if cutover fails.
+
+## Concrete execution and validation
+
+
+Run commands from the repository root. Install with `uv sync --frozen`, then establish a baseline with `uv lock --check`, `uv run ruff check .`, `uv run pyright`, and `uv run pytest -m "not integration"`. For database checks, run `docker compose up -d postgres`, `uv run asset-data db upgrade`, `uv run asset-data registry sync`, and `uv run pytest -m integration` with a disposable database configuration. Each command must exit successfully; record actual counts rather than assumed totals.
+
+Tasks below name the implementation files and focused tests. Before Task 7 renames entry points, expose scheduler commands under `asset-data`; introduce `quant-data` with the rename and compatibility wrappers. Scheduler persistence in R2 must store task attempts, next eligible retry, and the last published checkpoint. Persist per-run reports in R2 and expose summaries and sanitized logs in Actions. When publication succeeds but checkpoint persistence fails, recovery must detect the existing release by task key before retrying publication.
+
+After each task branch passes its checks, push it and dispatch `bot-pull-request.yml` from `main` using the command in `docs/GITHUB_ACTIONS.md`. Verify the resulting PR author and Actions results. The owner reviews and merges each accepted milestone. Update the workflow inventory when adding collection scheduling or changing CI. Keep the PostgreSQL integration job until legacy migration coverage has a replacement; document the final split of object-store and legacy database checks in Task 6.
 
 ## Global Constraints
 
@@ -93,7 +148,7 @@
 
 - [ ] Support schedule configuration for timezone, calendar, earliest check, polling interval, retry delays, deadline, bounded lookback, and release window.
 - [ ] Test DST transitions, exchange holidays, not-yet-published data, missed hourly invocations, retry deadline, and duplicate invocation with a fixed clock.
-- [ ] Add `quant-data schedule preview --now <ISO-8601>` to show due/waiting/skipped/retry jobs and reasons without network or storage writes.
+- [ ] Add `asset-data schedule preview --now <ISO-8601>` to show due/waiting/skipped/retry jobs and reasons without network or storage writes. Task 7 introduces the `quant-data` entry point.
 - [ ] Add GitHub Actions hourly UTC wakeup and `workflow_dispatch`; workflow calls the project scheduler, uses GitHub Secrets for R2/provider credentials, limits job duration, and uses concurrency to prevent simultaneous publishers.
 - [ ] Preserve existing market/crypto behavior as explicit schedule entries; move provider release timing into config rather than workflow YAML.
 - [ ] Run `uv run pytest tests/unit/test_schedule_planner.py tests/unit/test_schedule_state.py tests/unit/test_cli.py`; all pass.
@@ -173,3 +228,8 @@
 ## Milestone Acceptance
 
 The migration is accepted when all existing sources collect and publish through R2; a Wind sample file enters the same ETL path; latest and pinned releases are directly readable; schedule preview and GitHub Actions scheduled/manual runs work; late/missed jobs are retried from R2 state; partial success is visible; release failures never move the latest pointer; migrated history reconciles with PostgreSQL; ordinary runtime and downstream reading require no PostgreSQL; and legacy names work with deprecation warnings during the compatibility window.
+
+## Revision note
+
+
+Revised on 2026-12-11 to adopt the shared planning and SDLC guidance, document the existing bot workflow, make positioning and retain/refactor/retire scope explicit, and add publication recovery, scheduler checkpoint recovery, partition contracts, and executable validation steps. Implementation remains pending.
