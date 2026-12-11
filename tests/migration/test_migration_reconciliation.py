@@ -1,0 +1,87 @@
+import pytest
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.mark.parametrize("legacy_snapshot", ["out_of_order"], indirect=True)
+def test_different_current_values_block_staging_pointer(migration, legacy_snapshot, staging):
+    engine, root, _ = legacy_snapshot
+    _, _, store = staging
+    report = migration.migrate(engine, root, store)
+    assert report.exit_code != 0
+    assert any(q["kind"] == "current" and not q["match"] for q in report.samples)
+    with pytest.raises(FileNotFoundError):
+        store.get("catalog/series_observations/latest.json")
+
+
+@pytest.mark.parametrize("legacy_snapshot", ["ordinary_fred"], indirect=True)
+def test_ordinary_fred_request_cannot_prove_official_sp500_vintage(
+    migration, legacy_snapshot, staging
+):
+    engine, root, raw_key = legacy_snapshot
+    _, _, store = staging
+    report = migration.migrate(engine, root, store)
+    assert report.exit_code != 0
+    assert any("ALFRED" in message and "SP500" in message for message in report.discrepancies)
+    assert not report.releases
+    assert store.get(raw_key) == b"fixture response"
+
+
+def test_missing_raw_object_blocks_cutover(migration, legacy_snapshot, staging):
+    engine, root, missing_key = legacy_snapshot
+    s3, bucket, store = staging
+    production = "catalog/series_observations/latest.json"
+    s3.put_object(Bucket=bucket, Key=production, Body=b"previous release")
+    assert migration.migrate(engine, root, store).exit_code == 0
+    s3.delete_object(Bucket=bucket, Key=f"staging/fixture/{missing_key}")
+    report = migration.migrate(engine, root, store, verify_only=True)
+    assert report.missing_references == [missing_key]
+    assert report.exit_code != 0
+    assert s3.get_object(Bucket=bucket, Key=production)["Body"].read() == b"previous release"
+
+
+def test_dry_run_detects_missing_local_archive(migration, legacy_snapshot, tmp_path):
+    engine, _, missing_key = legacy_snapshot
+    report = migration.migrate(engine, tmp_path, None)
+    assert report.missing_references == [missing_key]
+    assert report.exit_code != 0
+
+
+def test_cli_rejects_production_prefix(migration, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "sys.argv",
+        ["migrate", "--raw-root", str(tmp_path), "--staging-prefix", "catalog/market_bars"],
+    )
+    with pytest.raises(SystemExit) as exc:
+        migration.main()
+    assert exc.value.code != 0
+
+
+def test_unprefixed_s3_store_is_rejected_before_export(migration, legacy_snapshot, staging):
+    from asset_data.storage.object_store import S3ObjectStore
+
+    engine, root, _ = legacy_snapshot
+    s3, bucket, _ = staging
+    with pytest.raises(ValueError, match="staging"):
+        migration.migrate(engine, root, S3ObjectStore(s3, bucket))
+    assert s3.list_objects_v2(Bucket=bucket)["KeyCount"] == 0
+
+
+def test_corrupt_local_raw_is_not_published(migration, legacy_snapshot, staging, tmp_path):
+    import gzip
+    from shutil import copytree
+
+    engine, root, raw_key = legacy_snapshot
+    s3, bucket, store = staging
+    restored = copytree(root, tmp_path / "raw")
+    archive = next(restored.rglob("*.gz"))
+    archive.write_bytes(gzip.compress(b"changed after snapshot"))
+    report = migration.migrate(engine, restored, store)
+    assert report.exit_code != 0
+    assert any(raw_key in item for item in report.discrepancies)
+    assert (
+        s3.list_objects_v2(Bucket=bucket, Prefix="staging/fixture/catalog/series_observations/")[
+            "KeyCount"
+        ]
+        == 0
+    )
