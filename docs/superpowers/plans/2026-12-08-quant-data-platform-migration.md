@@ -1,7 +1,7 @@
 # quant-data-platform Migration Implementation Plan
 
 
-This ExecPlan is maintained under `.agent/PLANS.md`. Keep Progress, Surprises & Discoveries, Decision Log, and Outcomes & Retrospective current throughout implementation. Apply `AGENTS.md`, `docs/agent-guidance/SDLC.md`, and `docs/GITHUB_ACTIONS.md` before changing the repository. Use isolated task branches and human-reviewed PRs.
+This ExecPlan is maintained under `.agent/PLANS.md`. Keep Progress, Surprises & Discoveries, Decision Log, and Outcomes & Retrospective current throughout implementation. Apply `AGENTS.md`, `.agent/shared/docs/SDLC.md`, and `docs/GITHUB_ACTIONS.md` before changing the repository. Use isolated `agent/<task-description>` branches and create PRs through the bot workflow for human review.
 
 **Goal:** Migrate `macro-data-collection` into the independently usable `quant-data-platform` data platform, responsible for source ingestion, cleaning, standardization, quality control, versioned storage, and release of research datasets.
 
@@ -21,7 +21,7 @@ The highest priorities are data contracts, recoverable R2 publication, partition
 ## Progress
 
 
-- [x] (2026-12-11) Reconciled the plan with shared guidance revision `45a1e275b2a02ba164231c9e5ffc8ce1688502fb` and the installed CI and bot PR workflows.
+- [x] (2026-12-11) Reconciled the plan with shared guidance revision `ef567b669a013b4f68941261e4593a899c90288d` and the installed CI and bot PR workflows.
 - [ ] Complete milestone 1, contracts, R2 publication, and scheduling (Tasks 1–3).
 - [ ] Complete milestone 2, collection and direct readers (Tasks 4–5).
 - [ ] Complete milestone 3, historical migration and reconciliation (Task 6).
@@ -35,7 +35,7 @@ The current repository already has `.github/workflows/ci.yml` and `.github/workf
 ## Decision Log
 
 
-On 2026-12-11, adopted the shared ExecPlan structure and recorded workflow ownership locally. Repository-specific guidance takes precedence over generic guidance according to the owner's instruction. GitHub Actions performs bot PR creation using environment-scoped credentials, while collection uses its own workflow and provider/R2 credentials. This lets cloud agents request bot PRs without requiring the App private key in the coding environment.
+On 2026-12-11, rebased PR #9 onto main and adopted installed local configuration, the initialize-project skill, and the shared ExecPlan structure and recorded workflow ownership locally. Repository-specific guidance takes precedence over generic guidance according to the owner's instruction. GitHub Actions performs bot PR creation using environment-scoped credentials, while collection uses its own workflow and provider/R2 credentials. This lets cloud agents request bot PRs without requiring the App private key in the coding environment.
 
 Retain raw batches and all objects referenced by published releases. Market and fundamental revisions are assumed infrequent, with bounded overlap rather than full-history refreshes. Keep provider-supplied adjusted and unadjusted prices with explicit semantics. These decisions preserve reproducibility without requiring continuous historical re-collection.
 
@@ -64,7 +64,7 @@ Run commands from the repository root. Install with `uv sync --frozen`, then est
 
 Tasks below name the implementation files and focused tests. Before Task 7 renames entry points, expose scheduler commands under `asset-data`; introduce `quant-data` with the rename and compatibility wrappers. Scheduler persistence in R2 must store task attempts, next eligible retry, and the last published checkpoint. Persist per-run reports in R2 and expose summaries and sanitized logs in Actions. When publication succeeds but checkpoint persistence fails, recovery must detect the existing release by task key before retrying publication.
 
-After each task branch passes its checks, push it and dispatch `bot-pull-request.yml` from `main` using the command in `docs/GITHUB_ACTIONS.md`. Verify the resulting PR author and Actions results. The owner reviews and merges each accepted milestone. Update the workflow inventory when adding collection scheduling or changing CI. Keep the PostgreSQL integration job until legacy migration coverage has a replacement; document the final split of object-store and legacy database checks in Task 6.
+Create new task branches with the `agent/` prefix. Read installed `.agent/shared/docs/` guidance without fetching the central repository during ordinary work. After each task branch passes its checks, push it and dispatch `bot-pull-request.yml` from `main` using the command in `docs/GITHUB_ACTIONS.md`. Verify the resulting PR author and Actions results. The owner reviews and merges each accepted milestone. Update the workflow inventory when adding collection scheduling or changing CI. Keep the PostgreSQL integration job until legacy migration coverage has a replacement; document the final split of object-store and legacy database checks in Task 6.
 
 ## Global Constraints
 
@@ -242,5 +242,7 @@ The migration is accepted when all existing sources collect and publish through 
 
 ## Revision note
 
+
+Refreshed after PR #10 merged to use local shared copies, the installed initialization skill, the current template paths, and agent-prefixed branches for future work. PR #9 retains its source branch under the owner's repair instruction.
 
 Revised on 2026-12-11 to adopt the shared planning and SDLC guidance, document the existing bot workflow, make positioning and retain/refactor/retire scope explicit, and add publication recovery, scheduler checkpoint recovery, partition contracts, and executable validation steps. Implementation remains pending.

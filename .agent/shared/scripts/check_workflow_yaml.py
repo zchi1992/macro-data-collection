@@ -7,12 +7,12 @@ import yaml
 
 
 def main() -> int:
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[3]
     paths = sorted(
         path
         for directory in (
             root / ".github/workflows",
-            root / "templates/github-workflows",
+            root / ".agent/shared/templates/github",
         )
         for pattern in ("*.yml", "*.yaml")
         for path in directory.glob(pattern)

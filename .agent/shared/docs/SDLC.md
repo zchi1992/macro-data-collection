@@ -8,7 +8,7 @@ Read the applicable `AGENTS.md` files and task-specific guidance before changing
 
 ## 2. Branch and Implementation
 
-Fetch the latest default branch, then create a task branch from it. Use a readable name such as `feature/short-description`, `fix/short-description`, or `docs/short-description`. Do not write to the default branch. Inspect pre-existing work before editing, keep the diff focused, and make commits that explain the change. Push the task branch only after checking for secrets, generated files, and unrelated changes. Do not force-push a shared branch or rewrite another contributor's commits.
+Fetch the latest default branch, then create an `agent/<task-description>` branch from it. Every new branch created by an agent must use the `agent/` prefix; use a readable task description such as `agent/update-ci`. Do not write to the default branch. Inspect pre-existing work before editing, keep the diff focused, and make commits that explain the change. Push the task branch only after checking for secrets, generated files, and unrelated changes. Do not force-push a shared branch or rewrite another contributor's commits.
 
 If a branch already exists for the task, continue there after checking its base and current state. If another agent owns the branch, coordinate through the PR or task record instead of overwriting its work.
 
@@ -18,7 +18,7 @@ Run checks relevant to the change: tests, linting, type checks, builds, document
 
 ## 4. Pull Request and Review
 
-Open a PR from the task branch to the default branch using the repository PR template. Explain the user outcome, implementation, validation evidence, risks, rollback considerations, and any open questions. Mark it as draft while work or validation remains; mark it ready when the agent believes it is reviewable. Do not claim that a draft or an opened PR has been merged.
+Create a PR from the task branch to the default branch by dispatching the repository's bot GitHub Actions workflow. Never run `gh pr create` or call a PR creation API directly. If the workflow cannot run, report the blocker and preserve the branch. Use the repository PR template to explain the user outcome, implementation, validation evidence, risks, rollback considerations, and any open questions. Mark the PR as draft while work or validation remains; mark it ready when the agent believes it is reviewable. Do not claim that a draft or an opened PR has been merged.
 
 Wait for required CI checks and human review. Address comments with new commits on the task branch and update the PR description when the scope or evidence changes. After changes that invalidate earlier approval or checks, request fresh review as required by repository rules.
 

@@ -31,7 +31,7 @@ A task is complete only when all of the following are true:
 
 ## Plan File Guidance
 
-Use [`PLAN.template.md`](PLAN.template.md) as a starting point. Keep plans short enough to execute and specific enough to verify; do not turn them into unverifiable wish lists.
+Use [`PLAN.template.md`](shared/templates/PLAN.md) as a starting point. Keep plans short enough to execute and specific enough to verify; do not turn them into unverifiable wish lists.
 
 
 ---
