@@ -96,6 +96,12 @@ The Wind command also accepts Parquet. Both commands print the dataset ID,
 release ID and run report key. Replaying an identical successful input reuses
 its prior data release and records the new raw attempt and report.
 
+If a late capture would duplicate an already published transition, the collector
+reports a conflict and leaves the current release usable. Reconstruct the
+affected history in staging from the verified release preceding both captures.
+Replay the archived inputs in capture-time order and compare pinned reads
+before selecting the corrected release.
+
 ## Owner cutover and rollback
 
 1. Pause legacy cron/launchd writes and new R2 publishers. Record the legacy
