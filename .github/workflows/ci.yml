@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -29,6 +32,8 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       - run: uv lock --check
+      - run: uv run python .agent/shared/scripts/check_workflow_yaml.py
+      - run: uv run python .agent/shared/scripts/check_sdlc_docs.py
       - run: uv run ruff check .
       - run: uv run pyright
       - run: uv run asset-data db upgrade
