@@ -1,39 +1,13 @@
-# Shared GitHub Actions and SDLC
+# GitHub Actions workflow inventory
 
-This adopted document describes the central configuration repository. The
-consumer workflow inventory and project overrides are in
-[`docs/GITHUB_ACTIONS.md`](../../../docs/GITHUB_ACTIONS.md).
+This file combines shared bot PR guidance with the workflows installed in this repository. Refresh the inventory when a workflow's triggers, checks or permissions change.
 
-## Ownership and source of truth
-
-This repository owns the shared SDLC policy and portable workflow templates.
-Each adopting repository owns its executable files under `.github/workflows/`
-and a local workflow inventory. Reading global agent instructions does not
-install or activate GitHub Actions.
-
-The canonical bot template is
-[`templates/github/bot-pull-request.yml`](../templates/github/bot-pull-request.yml).
-This is a manually adopted template, not a GitHub organization template or a
-cross-repository runtime dependency. Changes are propagated through separate
-reviewed PRs; consumers record the adopted revision in their local inventory.
-Until those PRs merge, existing default-branch workflows remain authoritative.
-
-The reusable pull request template is
-[`templates/github/PULL_REQUEST.md`](../templates/github/PULL_REQUEST.md).
-It is a copy of [`.github/PULL_REQUEST_TEMPLATE.md`](../../../.github/PULL_REQUEST_TEMPLATE.md),
-which GitHub uses automatically for pull requests in this repository.
-
-## Workflow inventory for this repository
-
-| File | Trigger | Purpose | Credentials |
+| Installed workflow | Trigger | Checks or action | Credentials |
 | --- | --- | --- | --- |
-| `.github/workflows/ci.yml` | Push and PR | Check commit whitespace, parse installed/template workflow YAML, validate local Markdown file links and template parity | Read-only GITHUB_TOKEN |
-| `.github/workflows/bot-pull-request.yml` | Manual dispatch on main | Open or locate a PR from an existing same-repository `agent/` branch to main | Repository-scoped GitHub App token |
+| [CI](../../../.github/workflows/ci.yml) | Push and pull request | Python 3.13 and PostgreSQL 18. Check frozen dependencies, the lockfile, workflow YAML, Markdown links and template parity. Run Ruff, Pyright, the database upgrade, registry sync and pytest. | Read-only repository token and disposable test database |
+| [Bot PR](../../../.github/workflows/bot-pull-request.yml) | Manual dispatch on `main` | Open or locate a pull request from a same-repository `agent/` branch to `main`. | Repository-scoped GitHub App token |
 
-CI checks documentation and configuration in this repository. Application
-repositories should define checks against their own dependency manifest,
-lockfile and test commands. Prefer Python for checks that can be implemented
-in Python; keep check scripts readable and call them from the workflow.
+The bot workflow comes from [coding-agent-configs/templates/github/bot-pull-request.yml](https://github.com/zchi1992/coding-agent-configs/blob/main/templates/github/bot-pull-request.yml). CI compares it with the [installed reference copy](../templates/github/bot-pull-request.yml). CI also compares the [repository PR template](../../../.github/PULL_REQUEST_TEMPLATE.md) with its [shared copy](../templates/github/PULL_REQUEST.md). Templates under `.agent/shared/templates/` are inert.
 
 ## Bot PR prerequisites and operation
 
@@ -69,9 +43,7 @@ For every adopting repository:
 The workflow runs from the default branch, performs no checkout, and executes
 no task-branch code with the App token. Its GITHUB_TOKEN has no granted
 permissions. It does not merge, approve, deploy, or enforce repository branch
-protection. The `ci` workflow compares a newly created branch with its merge
-base on `main`, so existing whitespace elsewhere in the repository cannot
-block the first push.
+protection.
 
 The `agent/` branch rule is an instruction to agents and a validation rule in
 the bot workflow. It does not prevent a user or token from pushing another
@@ -115,7 +87,7 @@ not external URLs or heading anchors. The parity checks prevent this
 repository's installed bot workflow and pull request template from drifting
 from their reusable copies.
 
-Repository rules should require the appropriate CI job (`validate` here)
+Repository rules should require the appropriate CI job (`test` here)
 and eligible human review where supported.
 Verify the actual check names from a completed run before configuring them.
 Repository settings and secrets are managed separately; committing these files

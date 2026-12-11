@@ -22,7 +22,7 @@ Use pytest. Name tests `test_<behavior>.py` and individual tests `test_<specific
 
 Recent history mixes imperative summaries with a conventional commit (for example, `docs: add quant data platform migration plan`). Prefer `type: concise imperative summary`, such as `feat: add ECB series mapping` or `fix: preserve raw payload on parser error`. Pull requests should explain the data or schema impact, list validation commands and results, link relevant context, and update source/schema/operations documentation when behavior or collection status changes. Include logs or screenshots only when they clarify an operational or user-visible change.
 
-Agents must create task branches with the `agent/` prefix and create PRs only by dispatching `.github/workflows/bot-pull-request.yml`. Do not use `gh pr create` or a direct PR creation API call. See [`docs/GITHUB_ACTIONS.md`](docs/GITHUB_ACTIONS.md) for the workflow inventory and local requirements.
+Agents must create task branches with the `agent/` prefix and create PRs only by dispatching `.github/workflows/bot-pull-request.yml`. Do not use `gh pr create` or a direct PR creation API call. See [`.agent/shared/docs/GITHUB_ACTIONS.md`](.agent/shared/docs/GITHUB_ACTIONS.md) for the workflow inventory and local requirements.
 
 ## Security & Data Handling
 
@@ -38,12 +38,7 @@ explicit integration updates. Shared helpers and inert templates live in
 
 Project-specific requirements take precedence over central defaults within
 platform instructions and explicit user authorization. Preserve the Python
-commands and data-handling conventions above. The local workflow inventory
-is `docs/GITHUB_ACTIONS.md`; the shared Actions document describes its source
-repository. PR #9 continues on `docs/sync-agent-guidance` because the owner
-explicitly requested rebasing and updating that existing source branch.
-New agent branches use `agent/`. The owner's rebase request authorizes a
-lease-protected update of this branch's history after verification.
+commands and data-handling conventions above.
 
 # Global Agent Instructions
 
@@ -140,4 +135,4 @@ When writing complex features or significant refactors, use an ExecPlan (as desc
 
 ## 10. GitHub Actions
 
-For workflow changes or repository onboarding, read [docs/GITHUB_ACTIONS.md](docs/GITHUB_ACTIONS.md). Keep shared policy and templates in this configuration repository; keep executable workflows and project-specific checks in each target repository. Update the target's workflow inventory with changes to triggers, checks, permissions or template revisions.
+For workflow changes or repository onboarding, read [.agent/shared/docs/GITHUB_ACTIONS.md](.agent/shared/docs/GITHUB_ACTIONS.md). Keep shared policy and templates in this configuration repository; keep executable workflows and project-specific checks in each target repository. Update the target's workflow inventory with changes to triggers, checks, permissions or template revisions.

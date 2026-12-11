@@ -179,7 +179,7 @@ Run commands from the repository root. Install with `uv sync --frozen`, then est
 
 Tasks below name the implementation files and focused tests. Before Task 7 renames entry points, expose scheduler commands under `asset-data`; introduce `quant-data` with the rename and compatibility wrappers. Scheduler persistence in R2 must store task attempts, next eligible retry, and the last published checkpoint. Persist per-run reports in R2 and expose summaries and sanitized logs in Actions. When publication succeeds but checkpoint persistence fails, recovery must detect the existing release by task key before retrying publication.
 
-Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the applicable shared guidance. After each task branch passes its checks, push it and dispatch `bot-pull-request.yml` from `main` using the command in `docs/GITHUB_ACTIONS.md`. Verify the resulting PR author and Actions results. The owner reviews and merges each accepted milestone. Update the workflow inventory when adding collection scheduling or changing CI. Keep the PostgreSQL integration job until legacy migration coverage has a replacement; document the final split of object-store and legacy database checks in Task 6.
+Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the applicable shared guidance. After each task branch passes its checks, push it and dispatch `bot-pull-request.yml` from `main` using the command in `.agent/shared/docs/GITHUB_ACTIONS.md`. Verify the resulting PR author and Actions results. The owner reviews and merges each accepted milestone. Update the workflow inventory when adding collection scheduling or changing CI. Keep the PostgreSQL integration job until legacy migration coverage has a replacement; document the final split of object-store and legacy database checks in Task 6.
 
 ### Task 1: Classify and admit datasets using source samples
 
@@ -229,7 +229,7 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 **Files:**
 - Create: `src/asset_data/orchestration/planner.py`
 - Create: `src/asset_data/orchestration/state.py`
-- Modify: `config/schedules.yaml`, `docs/GITHUB_ACTIONS.md`
+- Modify: `config/schedules.yaml`, `.agent/shared/docs/GITHUB_ACTIONS.md`
 - Create: `.github/workflows/collect-data.yml`
 - Modify: `src/asset_data/orchestration/schedule.py`, `src/asset_data/cli/app.py`, `scripts/cron.example`, `scripts/com.crossasset.collect.plist`
 - Test: `tests/unit/test_schedule_planner.py`, `tests/unit/test_schedule_state.py`, `tests/unit/test_cli.py`
