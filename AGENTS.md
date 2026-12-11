@@ -22,12 +22,14 @@ Use pytest. Name tests `test_<behavior>.py` and individual tests `test_<specific
 
 Recent history mixes imperative summaries with a conventional commit (for example, `docs: add quant data platform migration plan`). Prefer `type: concise imperative summary`, such as `feat: add ECB series mapping` or `fix: preserve raw payload on parser error`. Pull requests should explain the data or schema impact, list validation commands and results, link relevant context, and update source/schema/operations documentation when behavior or collection status changes. Include logs or screenshots only when they clarify an operational or user-visible change.
 
+Agents must create task branches with the `agent/` prefix and create PRs only through `.github/workflows/bot-pull-request.yml`, automatically after successful push CI or by manually dispatching the workflow. Do not use `gh pr create` or a direct PR creation API call. See [`docs/GITHUB_ACTIONS.md`](docs/GITHUB_ACTIONS.md) for the workflow inventory and local requirements.
+
 ## Security & Data Handling
 
 Set local credentials in an untracked `.env` file. Never commit API keys, database passwords, or licensed source payloads. Preserve provider attribution and licensing notes; verify permitted storage and redistribution before enabling a source.
 
 ## Global Agent Guidelines
 
-Cloud coding agents must load the shared guidance from `zchi1992/coding-agent-configs`; GitHub access alone does not load its files. At task start, check out the repository into a temporary location outside this project (for example, `git clone https://github.com/zchi1992/coding-agent-configs.git /tmp/coding-agent-configs`) using an authorized repository connection. Read its root `AGENTS.md` in full before repository work. For complex changes or multi-step plans, also read `.agent/PLANS.md` in full and follow its ExecPlan format and maintenance requirements. Before changing a GitHub repository, read `docs/SDLC.md`; load other shared `docs/` only when relevant.
+Cloud coding agents must load the shared guidance from `zchi1992/coding-agent-configs`; GitHub access alone does not load its files. At task start, use its existing checkout in the workspace or check it out into a temporary location outside this project using an authorized repository connection. Read its root `AGENTS.md` in full before repository work. For complex changes or multi-step plans, also read `.agent/PLANS.md` in full and follow its ExecPlan format and maintenance requirements. Before changing a GitHub repository, read `docs/SDLC.md`; load other shared `docs/` only when relevant.
 
 Then read this repository's `AGENTS.md`. For project-specific conventions—including architecture, paths, commands, tests, and data handling—this file is authoritative over conflicting generic guidance in `coding-agent-configs`. Platform/system/developer instructions and explicit user requirements remain higher priority, and project guidance must not weaken applicable security or safety requirements. If shared guidance cannot be checked out or read, report the blocker and do not claim it was applied. Re-read any instruction file changed during a task before continuing.
