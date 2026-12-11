@@ -52,7 +52,12 @@ and request. The report counts this conversion and the SQL archive keeps the
 original label.
 
 The report lists table counts and chunk hashes, PostgreSQL and standard business-key
-and version counts, raw keys and digests, and dataset release IDs. Up to five
+and version counts, raw keys and digests, and dataset release IDs. Each dataset's
+`versions_by_key` comparison matches all source-specific version numbers, values,
+quality and current flags, including quarantined versions. Its `current`
+comparison checks the pinned reader's selected provider and version against
+the SQL read view for every logical key. Both checks report the full mismatch
+count and identify up to five example keys on failure. Separately, up to five
 instrument/date pairs per dataset are sampled, prioritizing multiple providers
 and revisions. Series checks compare current values, revision histories and
 point-in-time results around availability boundaries against the SQL read views.

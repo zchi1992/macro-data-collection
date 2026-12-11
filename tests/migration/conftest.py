@@ -11,7 +11,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text, update
 from sqlalchemy.engine import make_url
 
-from asset_data.domain import RawResponse, SeriesObservation, VintageSource
+from asset_data.domain import MarketBar, RawResponse, SeriesObservation, VintageSource
 from asset_data.registry.loader import load_registry, registry_rows
 from asset_data.storage.database import Repository
 from asset_data.storage.raw import LocalRawStore
@@ -111,6 +111,12 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
         ]
         if scenario == "out_of_order":
             records.reverse()
+        if scenario == "sixth_key_out_of_order":
+            records = [
+                record.model_copy(update={"observation_date": date(2026, 6, observation_day)})
+                for observation_day in range(1, 7)
+                for record in (reversed(records) if observation_day == 6 else records)
+            ]
         with repo.transaction() as connection:
             repo.save_payload_manifest(
                 connection,
@@ -124,10 +130,52 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
                 observation_start=None,
                 observation_end=None,
                 stored=stored,
-                record_count=2,
+                record_count=len(records),
                 parser_version="fixture",
             )
             repo.upsert_series_observations(connection, payload_id=payload_id, records=records)
+            if scenario == "sixth_key_out_of_order":
+                candles_id = uuid4()
+                candles = raw.model_copy(
+                    update={
+                        "provider_id": "coinbase",
+                        "dataset": "candles",
+                        "content": b"fixture candles",
+                    }
+                )
+                repo.save_payload_manifest(
+                    connection,
+                    payload_id=candles_id,
+                    run_id=run_id,
+                    provider_id="coinbase",
+                    dataset="candles",
+                    request_params={},
+                    http_status=200,
+                    fetched_at=fetched_at,
+                    observation_start=None,
+                    observation_end=None,
+                    parser_version="fixture",
+                    stored=LocalRawStore(root).put(candles_id, candles),
+                    record_count=2,
+                )
+                bars = [
+                    MarketBar(
+                        instrument_id="CRYPTO_BTCUSD",
+                        provider_id="coinbase",
+                        provider_symbol="BTC-USD",
+                        bar_time_utc=fetched_at,
+                        session_date=fetched_at.date(),
+                        currency="USD",
+                        price_type="spot",
+                        open=Decimal(10),
+                        high=Decimal(11),
+                        low=Decimal(9),
+                        close=Decimal(10),
+                        volume=Decimal(volume),
+                    )
+                    for volume in [7, 9]
+                ]
+                repo.upsert_market_bars(connection, payload_id=candles_id, records=bars)
         yield (
             engine,
             root,

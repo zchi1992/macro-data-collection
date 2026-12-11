@@ -3,6 +3,26 @@ import pytest
 pytestmark = pytest.mark.integration
 
 
+@pytest.mark.parametrize("legacy_snapshot", ["sixth_key_out_of_order"], indirect=True)
+def test_unsampled_current_and_revision_drift_blocks_staging(migration, legacy_snapshot, staging):
+    engine, root, _ = legacy_snapshot
+    _, _, store = staging
+    report = migration.migrate(engine, root, store)
+    assert report.exit_code != 0
+    stats = report.datasets["series_observations"]
+    assert stats["versions"] == stats["staged_versions"] == 12
+    assert stats["business_keys"] == stats["staged_business_keys"] == 6
+    assert all(sample["match"] and sample["day"] != "2026-06-06" for sample in report.samples)
+    assert stats["current"]["mismatches"] == 1
+    assert stats["versions_by_key"]["mismatches"] == 2
+    bars = report.datasets["market_bars"]
+    assert bars["versions_by_key"] == {"sql_rows": 2, "staged_rows": 2, "mismatches": 0}
+    assert bars["current"] == {"sql_rows": 1, "staged_rows": 1, "mismatches": 0}
+    assert any("2026-06-06" in detail for detail in report.discrepancies)
+    with pytest.raises(FileNotFoundError):
+        store.get("catalog/series_observations/latest.json")
+
+
 @pytest.mark.parametrize("legacy_snapshot", ["out_of_order"], indirect=True)
 def test_different_current_values_block_staging_pointer(migration, legacy_snapshot, staging):
     engine, root, _ = legacy_snapshot

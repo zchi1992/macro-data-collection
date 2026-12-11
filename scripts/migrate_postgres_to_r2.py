@@ -8,6 +8,7 @@ import json
 import re
 import sys
 import zlib
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -45,6 +46,7 @@ from asset_data.storage.object_store import (
 )
 from asset_data.storage.parquet import read_records, write_partitions
 from quant_data_client import QuantDataClient
+from quant_data_client.client import _versions
 
 CHUNK_SIZE = 1000
 STAGING_PREFIX = re.compile(r"staging/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+")
@@ -91,16 +93,18 @@ def _encode(value: object) -> bytes:
 
 def _transfer(
     store: ObjectStore, key: str, body: bytes, report: Reconciliation, verify_only: bool
-) -> None:
+) -> bool:
     try:
         if not verify_only:
             store.put_immutable(key, body, {})
-        if store.get(key) != body:
-            report.discrepancies.append(f"Stored bytes differ: {key}")
+        if store.get(key) == body:
+            return True
+        report.discrepancies.append(f"Stored bytes differ: {key}")
     except FileNotFoundError:
         report.missing_references.append(key)
     except (DigestMismatch, WriteConflict):
         report.discrepancies.append(f"Stored digest or immutable contents differ: {key}")
+    return False
 
 
 def _registry(connection: Connection, report: Reconciliation) -> Registry:
@@ -439,6 +443,137 @@ def _sample_queries(
                 )
 
 
+def _compare_all_rows(connection, table, report, check, relation, keys, fields, staged):
+    # Consume the full SQL cursor once, matching rows by their logical identities.
+    # Lists let even an unexpected duplicate on the staged side surface as a discrepancy.
+    remaining = defaultdict(list)
+    staged_count = 0
+    for row in staged:
+        key = tuple(row[name] for name in keys)
+        remaining[key].append(tuple(row[name] for name in fields))
+        staged_count += 1
+    sql_count = mismatches = 0
+    examples = []
+    columns = ", ".join([*keys, *fields])
+    query = text(f"SELECT {columns} FROM {relation} ORDER BY {', '.join(keys)}").execution_options(
+        yield_per=CHUNK_SIZE
+    )
+    for row in connection.execute(query).mappings():
+        sql_count += 1
+        key = tuple(row[name] for name in keys)
+        candidates = remaining.get(key)
+        actual = candidates.pop() if candidates else None
+        if not candidates:
+            remaining.pop(key, None)
+        expected = tuple(row[name] for name in fields)
+        if actual != expected:
+            mismatches += 1
+            if len(examples) < 5:
+                differences = (
+                    "missing from stage"
+                    if actual is None
+                    else ", ".join(
+                        name
+                        for name, sql_value, staged_value in zip(
+                            fields, expected, actual, strict=True
+                        )
+                        if sql_value != staged_value
+                    )
+                )
+                examples.append(f"{', '.join(map(str, key))} ({differences})")
+    for key, extras in remaining.items():
+        mismatches += len(extras)
+        if len(examples) < 5:
+            examples.append(f"{', '.join(map(str, key))} (only on stage)")
+    report.datasets[table.name][check] = {
+        "sql_rows": sql_count,
+        "staged_rows": staged_count,
+        "mismatches": mismatches,
+    }
+    if mismatches:
+        report.discrepancies.append(
+            f"{table.name} {check}: {mismatches} mismatched rows; example keys: "
+            + " | ".join(examples)
+        )
+
+
+def _reconcile_all_keys(connection, store, table, release, report):
+    contract = load_contract(table.name, release.contract_version)
+    source_keys = BUSINESS_KEYS[table.name]
+    series = table is schema.series_observations
+    fields = ["provider_symbol", "quality_status", "ingested_at", "is_current"]
+    fields += (
+        [
+            "value",
+            "frequency",
+            "vintage_source",
+            "provider_vintage_date",
+            "revision_number",
+            "release_at",
+        ]
+        if series
+        else [
+            "bar_time_utc",
+            "open",
+            "high",
+            "low",
+            "close",
+            "adjusted_close",
+            "settlement",
+            "volume",
+            "currency",
+        ]
+    )
+    projection = set(contract.business_key + source_keys + fields + ["available_at"])
+    columns = [name for name in contract.fields if name in projection]
+    groups = defaultdict(list)
+    instruments = set()
+    for file in release.files:
+        for row in read_records(store, file, columns=columns):
+            instruments.add(row["instrument_id"])
+            groups[tuple(row[name] for name in contract.business_key)].append(row)
+    # Apply the reader's own version assignment before quality or provider filtering.
+    # A non-current version (even a quarantined one) must keep its SQL identity.
+    version_rows = (
+        row for group in groups.values() for row in _versions(group, contract, [], None)
+    )
+    _compare_all_rows(
+        connection,
+        table,
+        report,
+        "versions_by_key",
+        table.fullname,
+        [*source_keys, "version_no"],
+        fields,
+        version_rows,
+    )
+    groups.clear()
+
+    # Query the actual pinned reader across the complete migrated date range. Comparing
+    # its selected source with the SQL view also catches fallback/ranking differences.
+    client = QuantDataClient(store, release_id=release.release_id)
+    history = client.get_series_history if series else client.get_market_history
+    keys = [key for key in source_keys if key != "provider_id"]
+    fields = ["provider_id", "version_no", *fields]
+    frame = history(
+        sorted(instruments),
+        min(f.min_date for f in release.files),
+        max(f.max_date for f in release.files),
+        columns=[*keys, *fields],
+    )
+    relation = "read_api.v_series_history" if series else "read_api.v_market_daily"
+    _compare_all_rows(
+        connection,
+        table,
+        report,
+        "current",
+        relation,
+        keys,
+        fields,
+        frame.astype(object).where(frame.notna(), None).to_dict("records"),
+    )
+
+
 def _number(value: object) -> str:
     # Decimal.normalize() rounds to the current context (28 digits by default).
     number = format(Decimal(str(value)), "f")
@@ -501,9 +636,11 @@ def migrate(
                 continue
             # Pinned reads can verify this immutable candidate before the pointer moves.
             manifest_key = f"catalog/{table.name}/releases/{release_id}.json"
-            _transfer(target, manifest_key, release.model_dump_json().encode(), report, verify_only)
-            if not report.missing_references and not report.discrepancies:
+            if _transfer(
+                target, manifest_key, release.model_dump_json().encode(), report, verify_only
+            ):
                 _sample_queries(connection, target, table, report)
+                _reconcile_all_keys(connection, target, table, release, report)
                 candidates.append(release)
         if not report.exit_code and not verify_only:
             for candidate in candidates:
