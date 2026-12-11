@@ -1,0 +1,200 @@
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+
+from asset_data.ingestion.runtime import ApiInput, CollectionRunner, IngestionFailed
+from asset_data.settings import Settings
+from asset_data.storage.object_store import MemoryObjectStore
+from asset_data.storage.parquet import read_records
+
+DAY = date(2026, 7, 1)
+NOW = datetime(2026, 7, 16, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("provider", "instrument", "dataset", "target", "count"),
+    [
+        ("ecb", "FX_EURUSD", "series_observations", DAY, 1),
+        ("fred", "RATE_US_SOFR", "series_observations", date(2026, 6, 30), 2),
+        ("us_treasury", "RATE_US_TSY_10Y", "series_observations", DAY, 1),
+        ("ny_fed", "RATE_US_SOFR", "series_observations", DAY, 1),
+        ("coinbase", "CRYPTO_BTCUSD", "market_bars", DAY, 1),
+    ],
+)
+def test_provider_fixture_is_archived_and_published(provider, instrument, dataset, target, count):
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    release = runner.ingest(dataset, [ApiInput(provider, instrument)], target, target, "one", NOW)
+    assert release.outcomes[provider].status == "success"
+    rows = [row for f in release.files for row in read_records(store, f)]
+    assert len(rows) == count
+    key = release.outcomes[provider].raw_keys[0]
+    assert store.get(key)
+    assert release.outcomes[provider].raw_manifests[0].startswith("ops/runs/one/")
+    assert "api_key" not in str(store.get(release.outcomes[provider].raw_manifests[0]))
+
+
+def test_failed_response_archived_before_retry_and_parser_failure() -> None:
+    replies = iter([(503, b"busy"), (200, b"bad csv")])
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        status, body = next(replies)
+        return httpx.Response(status, content=body)
+
+    store = MemoryObjectStore()
+    runner = CollectionRunner(
+        store, Settings(max_http_attempts=2), transport=httpx.MockTransport(respond)
+    )
+    with pytest.raises(IngestionFailed) as failure:
+        runner.ingest("series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "bad", NOW)
+    outcome = failure.value.outcomes["ecb"]
+    assert [store.get(key) for key in outcome.raw_keys] == [b"busy", b"bad csv"]
+    assert store.get(failure.value.report_key)
+    assert failure.value.report_key.startswith("ops/runs/bad/")
+    with pytest.raises(FileNotFoundError):
+        runner.catalog.resolve("series_observations")
+
+
+def test_api_quarantine_blocks_whole_file() -> None:
+    body = Path("tests/fixtures/ecb_exr.csv").read_bytes().replace(b"1.1800", b"-100")
+    runner = CollectionRunner(
+        MemoryObjectStore(),
+        Settings(),
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body)),
+    )
+    with pytest.raises(IngestionFailed):
+        runner.ingest(
+            "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, date(2026, 7, 2), "bad", NOW
+        )
+    with pytest.raises(FileNotFoundError):
+        runner.catalog.resolve("series_observations")
+
+
+def test_new_tenor_cannot_inherit_another_tenors_success() -> None:
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    ten = ApiInput("us_treasury", "RATE_US_TSY_10Y")
+    runner.ingest("series_observations", [ten], DAY, DAY, "first", NOW)
+    with pytest.raises(IngestionFailed):
+        runner.ingest(
+            "series_observations",
+            [ApiInput("us_treasury", "RATE_US_TSY_2Y")],
+            DAY,
+            DAY,
+            "missing",
+            NOW,
+        )
+    next_release = runner.ingest(
+        "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "next", NOW
+    )
+    health = next_release.outcomes["us_treasury"]
+    assert health.status == "failed"
+    assert health.by_instrument["RATE_US_TSY_10Y"]["status"] == "success"
+    assert health.by_instrument["RATE_US_TSY_2Y"]["last_success_at"] is None
+
+
+def test_manual_r2_collection_requires_staging_acceptance(monkeypatch) -> None:
+    import typer
+    from typer.testing import CliRunner
+
+    from asset_data.cli.ingest import register_ingestion
+
+    monkeypatch.setattr(
+        "asset_data.cli.ingest.get_settings", lambda: Settings(r2_staging_accepted=False)
+    )
+    app = typer.Typer()
+    register_ingestion(app)
+    result = CliRunner().invoke(
+        app,
+        [
+            "ingest",
+            "collect",
+            "--provider",
+            "ecb",
+            "--instrument",
+            "FX_EURUSD",
+            "--start",
+            str(DAY),
+            "--end",
+            str(DAY),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "staging" in result.output.lower()
+
+
+def test_backdated_schedule_clock_cannot_backdate_a_live_capture() -> None:
+    body = Path("tests/fixtures/ecb_exr.csv").read_bytes()
+    runner = CollectionRunner(
+        MemoryObjectStore(),
+        Settings(),
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body)),
+    )
+    before_fetch = datetime.now(UTC)
+    release = runner.ingest(
+        "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "backdated", NOW
+    )
+    row = read_records(runner.store, release.files[0])[0]
+    assert row["available_at"] == row["ingested_at"] >= before_fetch
+    assert release.outcomes["ecb"].last_success_at >= row["ingested_at"]
+
+
+def test_same_task_reuses_winning_release_after_pointer_conflict(monkeypatch) -> None:
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    competitor = CollectionRunner(store, Settings(), fixture=True)
+    args = ("series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY)
+    task = "ecb/series_observations/FX_EURUSD/2026-07-01"
+    winner = []
+    publish = runner.catalog.publish
+
+    def race(dataset, release):
+        if not winner:
+            winner.append(competitor.ingest(*args, "winner", NOW, task_key=task))
+        publish(dataset, release)
+
+    monkeypatch.setattr(runner.catalog, "publish", race)
+    recovered = runner.ingest(*args, "loser", NOW, task_key=task)
+    assert recovered.release_id == winner[0].release_id
+    assert runner.catalog.resolve("series_observations") == recovered
+
+
+@pytest.mark.parametrize("order", [("ny_fed", "fred"), ("fred", "ny_fed")])
+def test_cross_source_quality_compares_visible_snapshots_in_either_order(order) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.stlouisfed.org":
+            return httpx.Response(200, json={"observations": [{"date": str(DAY), "value": "9"}]})
+        return httpx.Response(200, content=Path("tests/fixtures/ny_fed_rates.json").read_bytes())
+
+    runner = CollectionRunner(
+        MemoryObjectStore(), Settings(fred_api_key="test"), transport=httpx.MockTransport(respond)
+    )
+    for provider in order:
+        release = runner.ingest(
+            "series_observations", [ApiInput(provider, "RATE_US_SOFR")], DAY, DAY, provider, NOW
+        )
+    row = read_records(runner.store, release.files[-1])[0]
+    assert row["quality_status"] == "warning"
+    assert "cross_source_deviation" in row["quality_flags"]
+
+
+def test_later_capture_cannot_change_an_earlier_official_vintages_quality() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.stlouisfed.org":
+            return httpx.Response(
+                200,
+                json={
+                    "observations": [{"date": str(DAY), "value": "9", "realtime_start": str(DAY)}]
+                },
+            )
+        return httpx.Response(200, content=Path("tests/fixtures/ny_fed_rates.json").read_bytes())
+
+    runner = CollectionRunner(
+        MemoryObjectStore(), Settings(fred_api_key="test"), transport=httpx.MockTransport(respond)
+    )
+    for provider in ("ny_fed", "fred"):
+        release = runner.ingest(
+            "series_observations", [ApiInput(provider, "RATE_US_SOFR")], DAY, DAY, provider, NOW
+        )
+    assert read_records(runner.store, release.files[-1])[0]["quality_status"] == "valid"

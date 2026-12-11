@@ -1,0 +1,187 @@
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from asset_data.ingestion.file_import import ImportMapping, import_file
+from asset_data.ingestion.runtime import ApiInput, CollectionRunner, FileInput, IngestionFailed
+from asset_data.settings import Settings
+from asset_data.storage.object_store import MemoryObjectStore
+from asset_data.storage.parquet import read_records
+
+DAY = date(2026, 7, 1)
+NOW = datetime(2026, 7, 2, tzinfo=UTC)
+
+
+def wind_mapping() -> ImportMapping:
+    return ImportMapping(
+        authorized=True,
+        admitted=True,
+        version="synthetic-v1",
+        dataset_id="series_observations",
+        contract_version=1,
+        symbols={"EURUSD.FX": "FX_EURUSD"},
+        columns={
+            "provider_symbol": "Symbol",
+            "observation_date": "Date",
+            "value": "Value",
+            "unit": "Unit",
+        },
+        frequency="daily",
+    )
+
+
+def test_partial_import_records_failed_source(tmp_path: Path) -> None:
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    path = tmp_path / "synthetic.csv"
+    path.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.2,USD_per_EUR\n")
+    wind = FileInput(path, wind_mapping())
+    previous = runner.ingest("series_observations", [wind], DAY, DAY, "first", NOW)
+    path.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,bad-date,9,USD_per_EUR\n")
+    release = runner.ingest(
+        "series_observations",
+        [wind, ApiInput("ecb", "FX_EURUSD")],
+        DAY,
+        DAY,
+        "mixed",
+        NOW + timedelta(hours=1),
+    )
+    assert release.outcomes["wind"].status == "failed"
+    assert release.outcomes["wind"].last_success_at == previous.outcomes["wind"].last_success_at
+    assert release.outcomes["wind"].missing_ranges
+    assert store.get(release.outcomes["wind"].raw_keys[0]) == path.read_bytes()
+    rows = [row for file in release.files for row in read_records(store, file)]
+    assert sorted((row["provider_id"], Decimal(str(row["value"]))) for row in rows) == [
+        ("ecb", Decimal("1.175")),
+        ("wind", Decimal("1.2")),
+    ]
+
+
+@pytest.mark.parametrize("suffix", ["csv", "parquet"])
+def test_repeat_import_and_correction(tmp_path: Path, suffix: str) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings())
+    path = tmp_path / f"example.{suffix}"
+    wind = FileInput(path, wind_mapping())
+
+    def write(value: str) -> None:
+        if suffix == "csv":
+            path.write_text(f"Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,{value},USD_per_EUR\n")
+        else:
+            pq.write_table(
+                pa.table(
+                    {
+                        "Symbol": ["EURUSD.FX"],
+                        "Date": [DAY],
+                        "Value": [value],
+                        "Unit": ["USD_per_EUR"],
+                    }
+                ),
+                path,
+            )
+
+    write("1.2")
+    first = runner.ingest("series_observations", [wind], DAY, DAY, "one", NOW)
+    again = runner.ingest("series_observations", [wind], DAY, DAY, "two", NOW + timedelta(days=1))
+    assert again.files == first.files
+    assert again.release_id == first.release_id
+    assert runner.last_report_key.startswith("ops/runs/two/")
+    assert store.get(runner.last_report_key)
+    write("1.21")
+    corrected = runner.ingest(
+        "series_observations", [wind], DAY, DAY, "three", NOW + timedelta(days=2)
+    )
+    rows = [row for file in corrected.files for row in read_records(store, file)]
+    assert [Decimal(str(r["value"])) for r in rows] == [Decimal("1.2"), Decimal("1.21")]
+
+
+def test_shipped_wind_template_requires_export_permission(tmp_path: Path) -> None:
+    mapping = ImportMapping.from_yaml(Path("config/import_mappings/wind.yaml"))
+    with pytest.raises(PermissionError):
+        import_file(tmp_path / "private.csv", mapping, "one")
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "UNKNOWN,2026-07-01,1.2,USD_per_EUR",
+        "EURUSD.FX,2026-07-01,1.2,EUR_per_USD",
+        "EURUSD.FX,2026-07-01T05:00:00+09:00,1.2,USD_per_EUR",
+    ],
+)
+def test_invalid_wind_dimensions_block_every_row(tmp_path: Path, broken: str) -> None:
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    path = tmp_path / "incompatible.csv"
+    path.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.2,USD_per_EUR\n" + broken)
+    with pytest.raises(IngestionFailed) as failure:
+        runner.ingest(
+            "series_observations", [FileInput(path, wind_mapping())], DAY, DAY, "bad", NOW
+        )
+    assert runner.store.get(failure.value.outcomes["wind"].raw_keys[0]) == path.read_bytes()
+    with pytest.raises(FileNotFoundError):
+        runner.catalog.resolve("series_observations")
+
+
+def test_null_export_value_is_retained_only_in_raw_and_missing_ranges(tmp_path: Path) -> None:
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    path = tmp_path / "missing.csv"
+    path.write_text(
+        "Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.2,USD_per_EUR\n"
+        "EURUSD.FX,2026-07-02,,USD_per_EUR\n"
+    )
+    release = runner.ingest(
+        "series_observations",
+        [FileInput(path, wind_mapping())],
+        DAY,
+        DAY + timedelta(days=1),
+        "null",
+        NOW,
+    )
+    assert sum(f.row_count for f in release.files) == 1
+    assert release.outcomes["wind"].missing_ranges == ["2026-07-02"]
+    assert runner.store.get(release.outcomes["wind"].raw_keys[0]) == path.read_bytes()
+
+
+def test_identical_wind_data_after_failed_import_publishes_recovered_status(tmp_path: Path) -> None:
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    path = tmp_path / "recovery.csv"
+    contents = "Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.2,USD_per_EUR\n"
+    wind = FileInput(path, wind_mapping())
+    path.write_text(contents)
+    first = runner.ingest("series_observations", [wind], DAY, DAY, "first", NOW)
+    path.write_text("bad")
+    with pytest.raises(IngestionFailed):
+        runner.ingest("series_observations", [wind], DAY, DAY, "bad", NOW + timedelta(days=1))
+    path.write_text(contents)
+    recovered = runner.ingest(
+        "series_observations", [wind], DAY, DAY, "ok", NOW + timedelta(days=2)
+    )
+    assert recovered.release_id != first.release_id
+    assert recovered.files == first.files
+
+
+def test_historical_replay_compares_the_preceding_capture(tmp_path: Path) -> None:
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    path = tmp_path / "replay.csv"
+    source = FileInput(path, wind_mapping())
+    # Process snapshots out of order. Then the price moves away and returns.
+    for offset, value in [(2, "1.20"), (1, "1.10"), (3, "1.20"), (4, "1.30"), (5, "1.20")]:
+        path.write_text(f"Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,{value},USD_per_EUR\n")
+        release = runner.ingest(
+            "series_observations", [source], DAY, DAY, str(offset), NOW + timedelta(days=offset)
+        )
+    rows = sorted(
+        (r["ingested_at"], r["value"]) for file in release.files for r in read_records(store, file)
+    )
+    assert [v for _, v in rows] == [
+        Decimal("1.10"),
+        Decimal("1.20"),
+        Decimal("1.30"),
+        Decimal("1.20"),
+    ]
