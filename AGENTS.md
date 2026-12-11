@@ -22,7 +22,7 @@ Use pytest. Name tests `test_<behavior>.py` and individual tests `test_<specific
 
 Recent history mixes imperative summaries with a conventional commit (for example, `docs: add quant data platform migration plan`). Prefer `type: concise imperative summary`, such as `feat: add ECB series mapping` or `fix: preserve raw payload on parser error`. Pull requests should explain the data or schema impact, list validation commands and results, link relevant context, and update source/schema/operations documentation when behavior or collection status changes. Include logs or screenshots only when they clarify an operational or user-visible change.
 
-Agents must create task branches with the `agent/` prefix and create PRs only through `.github/workflows/bot-pull-request.yml`, automatically after successful push CI or by manually dispatching the workflow. Do not use `gh pr create` or a direct PR creation API call. See [`docs/GITHUB_ACTIONS.md`](docs/GITHUB_ACTIONS.md) for the workflow inventory and local requirements.
+Agents must create task branches with the `agent/` prefix and create PRs only by dispatching `.github/workflows/bot-pull-request.yml`. Do not use `gh pr create` or a direct PR creation API call. See [`docs/GITHUB_ACTIONS.md`](docs/GITHUB_ACTIONS.md) for the workflow inventory and local requirements.
 
 ## Security & Data Handling
 

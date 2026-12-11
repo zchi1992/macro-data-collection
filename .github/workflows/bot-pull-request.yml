@@ -1,10 +1,6 @@
 name: Open PR as zchi1992-agent
 
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: ['agent/**']
   workflow_dispatch:
     inputs:
       head:
@@ -22,28 +18,20 @@ on:
 permissions: {}
 
 concurrency:
-  group: bot-pull-request-${{ inputs.head || github.event.workflow_run.head_branch }}
+  group: bot-pull-request-${{ inputs.head }}
   cancel-in-progress: false
 
 jobs:
   open-pull-request:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       startsWith(github.event.workflow_run.head_branch, 'agent/') &&
-       github.event.workflow_run.head_branch != 'agent/')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: bot-pull-request
     steps:
       - name: Validate pull request inputs
         shell: bash
         env:
-          PR_HEAD: ${{ inputs.head || github.event.workflow_run.head_branch }}
-          PR_TITLE: >-
-            ${{ inputs.title || format('Agent changes: {0}', github.event.workflow_run.head_branch) }}
+          PR_HEAD: ${{ inputs.head }}
+          PR_TITLE: ${{ inputs.title }}
         run: |
           if [[ "$PR_HEAD" != agent/* || "$PR_HEAD" == agent/ || "$PR_HEAD" == -* ]] ||
               ! git check-ref-format "refs/heads/$PR_HEAD" ||
@@ -66,24 +54,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-          PR_HEAD: ${{ inputs.head || github.event.workflow_run.head_branch }}
-          PR_TITLE: >-
-            ${{ inputs.title || format('Agent changes: {0}', github.event.workflow_run.head_branch) }}
-          PR_BODY: >-
-            ${{ inputs.body || format('Automated PR for `{0}` after successful CI: {1}. Update this description with purpose, verification, risks, and review notes.', github.event.workflow_run.head_branch, github.event.workflow_run.html_url) }}
-          CHECKED_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_HEAD: ${{ inputs.head }}
+          PR_TITLE: ${{ inputs.title }}
+          PR_BODY: ${{ inputs.body }}
         run: |
           if [[ "$APP_SLUG" != zchi1992-agent ]]; then
             echo 'The configured credentials must belong to zchi1992-agent.' >&2
             exit 1
-          fi
-
-          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-            current_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$PR_HEAD" --jq '.object.sha')
-            if [[ "$current_sha" != "$CHECKED_SHA" ]]; then
-              echo 'Branch tip changed after CI; wait for its latest CI run.'
-              exit 0
-            fi
           fi
 
           existing_pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
