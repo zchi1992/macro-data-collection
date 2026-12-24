@@ -1,7 +1,7 @@
 # Data Sources, Dataset Classification and Contract Mapping
 
 Use [coverage](#data-coverage-and-availability) to find an instrument and its source.
-Check [provider access and usage restrictions](#data-providers) before collecting or sharing data.
+The [provider table](#data-providers) lists access requirements, costs and links to provider terms.
 The [contract mappings](#dataset-to-contract-mapping) explain how the platform represents each record.
 
 ## Data Providers
@@ -9,25 +9,19 @@ The [contract mappings](#dataset-to-contract-mapping) explain how the platform r
 The five API sources with verified instruments are U.S. Treasury, NY Fed, FRED, ECB and Coinbase.
 Wind supports manual file imports only. The last three entries describe disabled sources.
 
-### Access Requirements and Usage Restrictions
+### Access Requirements and Provider Terms
 
-| Provider | Documentation or input | Availability and revisions | Access and limits | Cost | Usage restrictions |
+| Provider | Documentation or input | Availability and revisions | Access and limits | Cost | Provider terms |
 |---|---|---|---|---|---|
-| `us_treasury` | [Daily Interest Rate XML Feed](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) | Business days after publication. The platform keeps snapshots of revised values. | No credentials. Requests run serially. No published quota. | Free | Retain attribution and check U.S. Treasury reuse terms. |
-| `ny_fed` | [Markets Data APIs](https://markets.newyorkfed.org/static/docs/markets-api.html), [SOFR](https://www.newyorkfed.org/markets/reference-rates/sofr) | Business days around 08:00 ET. The API flags revisions. | No credentials. Requests run serially. | Free | Reference-rate disclaimers and indemnification terms apply. |
-| `fred` | [Series observations](https://fred.stlouisfed.org/docs/api/fred/series_observations.html) | Varies by series. ALFRED real-time periods and vintage dates identify revisions. | API key required even for verified series. V1 sends one request at a time within endpoint limits. | Free | Check the underlying publisher's copyright and usage terms for each series. |
-| `ecb` | [ECB SDMX API](https://data.ecb.europa.eu/help/api/overview) | EXR usually updates on business days. Use first capture when revision history is unavailable. | No credentials. Requests run serially. | Free | Check ECB attribution and reuse rules and the dataset metadata. |
-| `coinbase` | [Exchange candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) | Trades 24/7. V1 closes UTC daily bars after 00:15. Intervals without trades may be missing. | Public endpoint. Up to 300 candles per request, sent serially. | Free | Check Coinbase terms for the intended use. Prices reflect this venue only. |
-| `wind` | [Manual export mapping](../config/import_mappings/wind.yaml) | Depends on the export and its observation calendar. | Review the file's fields, price source and calendar against the mapping. | See agreement | Use only authorized exports. The synthetic example grants no storage or sharing rights. |
-| `coingecko` | [API](https://www.coingecko.com/en/api) | Plan dependent | Demo/API key and plan quotas | Free/paid tiers | Backup disabled until the selected plan explicitly permits intended caching and internal redistribution. |
-| `yahoo_candidate` | No supported public market-data API contract identified | N/A | Unofficial access | N/A | Unofficial source. Production use is disabled. |
-| `tushare_candidate` | [Tushare](https://tushare.pro/document/2) | Endpoint and points dependent | Token and point quota | Free/paid tiers | Disabled pending account, quota, semantics and redistribution review. |
-
-The platform uses data for internal caching and read-only access across internal projects.
-Check the applicable provider and dataset terms before storing data in R2 or sharing it with
-another project. Retain required attribution and source notices. Review public display and
-redistribution rights separately. Free access, successful API calls and test fixtures do not
-grant permission to redistribute data.
+| `us_treasury` | [Daily Interest Rate XML Feed](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed) | Business days after publication. The platform keeps snapshots of revised values. | No credentials. Requests run serially. No published quota. | Free | [Site policies and notices](https://home.treasury.gov/subfooter/site-policies-and-notices) |
+| `ny_fed` | [Markets Data APIs](https://markets.newyorkfed.org/static/docs/markets-api.html), [SOFR](https://www.newyorkfed.org/markets/reference-rates/sofr) | Business days around 08:00 ET. The API flags revisions. | No credentials. Requests run serially. | Free | [Terms of use](https://www.newyorkfed.org/privacy/termsofuse) |
+| `fred` | [Series observations](https://fred.stlouisfed.org/docs/api/fred/series_observations.html) | Varies by series. ALFRED real-time periods and vintage dates identify revisions. | API key required even for verified series. V1 sends one request at a time within endpoint limits. | Free | [API terms](https://fred.stlouisfed.org/docs/api/terms_of_use.html) |
+| `ecb` | [ECB SDMX API](https://data.ecb.europa.eu/help/api/overview) | EXR usually updates on business days. Use first capture when revision history is unavailable. | No credentials. Requests run serially. | Free | [Legal notice](https://www.ecb.europa.eu/services/disclaimer/html/index.en.html) |
+| `coinbase` | [Exchange candles](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-candles) | Trading runs 24/7. Prices reflect Coinbase trades only. V1 closes UTC daily bars after 00:15. Intervals without trades may be missing. | Public endpoint. Up to 300 candles per request, sent serially. | Free | [Market data terms](https://www.coinbase.com/legal/market-data-terms) |
+| `wind` | [Manual export mapping](../config/import_mappings/wind.yaml) | Depends on the export and its observation calendar. | Review the file's fields, price source and calendar against the mapping. | See agreement | Wind subscription agreement |
+| `coingecko` | [API](https://www.coingecko.com/en/api) | Plan dependent | Demo/API key and plan quotas | Free/paid tiers | [API terms](https://www.coingecko.com/en/api_terms) |
+| `yahoo_candidate` | No supported public market-data API contract identified | N/A | Unofficial access | N/A | [Terms of service](https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html) |
+| `tushare_candidate` | [Tushare](https://tushare.pro/document/2) | Endpoint and points dependent | Token and point quota | Free/paid tiers | [User agreement](https://tushare.pro/document/1?doc_id=409) |
 
 ## Dataset Classification and Contract Mapping
 
@@ -110,8 +104,8 @@ symbol, coverage or schedule has yet to be confirmed.
 | `credential_required` | The access method has been checked and requires an account or credential to run. |
 | `pending` | Source identity, meaning, access or rights remain unresolved. The instrument stays outside default production reads. |
 
-Check the source's verification status, the [contract mapping](#dataset-to-contract-mapping)
-and the [permitted use](#data-providers) separately. Registration alone does not enable collection.
+Registration alone does not enable collection. The [contract mappings](#dataset-to-contract-mapping)
+and [provider terms](#data-providers) are listed separately from verification status.
 
 ### Equity Indices
 
