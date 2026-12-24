@@ -31,9 +31,9 @@ def test_provider_fixture_is_archived_and_published(provider, instrument, datase
     rows = [row for f in release.files for row in read_records(store, f)]
     assert len(rows) == count
     key = release.outcomes[provider].raw_keys[0]
-    assert store.get(key)
+    assert store.get(key).body
     assert release.outcomes[provider].raw_manifests[0].startswith("ops/runs/one/")
-    assert "api_key" not in str(store.get(release.outcomes[provider].raw_manifests[0]))
+    assert b"api_key" not in store.get(release.outcomes[provider].raw_manifests[0]).body
 
 
 def test_failed_response_archived_before_retry_and_parser_failure() -> None:
@@ -50,8 +50,8 @@ def test_failed_response_archived_before_retry_and_parser_failure() -> None:
     with pytest.raises(IngestionFailed) as failure:
         runner.ingest("series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "bad", NOW)
     outcome = failure.value.outcomes["ecb"]
-    assert [store.get(key) for key in outcome.raw_keys] == [b"busy", b"bad csv"]
-    assert store.get(failure.value.report_key)
+    assert [store.get(key).body for key in outcome.raw_keys] == [b"busy", b"bad csv"]
+    assert store.get(failure.value.report_key).body
     assert failure.value.report_key.startswith("ops/runs/bad/")
     with pytest.raises(FileNotFoundError):
         runner.catalog.resolve("series_observations")

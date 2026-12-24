@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from asset_data.contracts import DatasetContract, validate_record
 from asset_data.registry.loader import Registry
 from asset_data.storage.object_store import DigestMismatch, ObjectStore, key_segment
+from asset_data.storage.writes import write_immutable
 
 type Layout = Literal["unpartitioned", "year", "year_month"]
 
@@ -90,7 +91,7 @@ def write_partitions(
         digest = sha256(body).hexdigest()
         partition = dict(parts)
         key = _file_key(contract, partition, digest)
-        store.put_immutable(key, body, {})
+        write_immutable(store, key, body)
         days = [cast(date, row[date_field]) for row in rows]
         files.append(
             ParquetFile(
@@ -107,7 +108,7 @@ def write_partitions(
 
 
 def _open_file(store: ObjectStore, file: ParquetFile) -> pq.ParquetFile:
-    body = store.get(file.key)
+    body = store.get(file.key).body
     if sha256(body).hexdigest() != file.sha256:
         raise DigestMismatch(file.key)
     return pq.ParquetFile(BytesIO(body))

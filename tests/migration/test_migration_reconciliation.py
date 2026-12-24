@@ -44,7 +44,7 @@ def test_ordinary_fred_request_cannot_prove_official_sp500_vintage(
     assert report.exit_code != 0
     assert any("ALFRED" in message and "SP500" in message for message in report.discrepancies)
     assert not report.releases
-    assert store.get(raw_key) == b"fixture response"
+    assert store.get(raw_key).body == b"fixture response"
 
 
 def test_missing_raw_object_blocks_cutover(migration, legacy_snapshot, staging):

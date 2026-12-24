@@ -6,6 +6,7 @@ from pydantic import TypeAdapter
 
 from asset_data.storage.catalog import SourceOutcome
 from asset_data.storage.object_store import ObjectStore, WriteConflict
+from asset_data.storage.writes import write_if_unchanged
 
 
 class SourceAttempt(SourceOutcome):
@@ -24,10 +25,10 @@ class SourceFreshness:
 
     def _failures(self) -> tuple[dict[str, dict[str, SourceAttempt]], str | None]:
         try:
-            body, etag = self.store.get_versioned(self.key)
+            obj = self.store.get(self.key)
         except FileNotFoundError:
             return {}, None
-        return _stream_map.validate_json(body), etag
+        return _stream_map.validate_json(obj.body), obj.etag
 
     def record_failures(self, attempts: dict[str, SourceAttempt]) -> None:
         failures = {p: o for p, o in attempts.items() if o.status == "failed"}
@@ -42,7 +43,9 @@ class SourceFreshness:
                     if old is None or old.attempted_at <= result.attempted_at:
                         streams[instrument] = result
             try:
-                self.store.compare_and_swap(self.key, _stream_map.dump_json(pending), etag)
+                write_if_unchanged(
+                    self.store, self.key, _stream_map.dump_json(pending), expected_etag=etag
+                )
                 return
             except WriteConflict:
                 continue

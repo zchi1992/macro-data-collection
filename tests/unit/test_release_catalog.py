@@ -22,7 +22,7 @@ def test_pointer_with_missing_target_reports_catalog_corruption():
         b'{"release_id":"lost","manifest_key":"catalog/market_bars/releases/lost.json",'
         b'"schema_version":1}'
     )
-    store.compare_and_swap("catalog/market_bars/latest.json", pointer, None)
+    store.put_if_absent("catalog/market_bars/latest.json", pointer)
     with pytest.raises(ValueError, match="manifest"):
         catalog.resolve("market_bars")
 
@@ -83,10 +83,10 @@ def test_failed_publish_preserves_previous_release(monkeypatch):
     )
 
     def fail_before_pointer(*args, **kwargs):
-        assert store.get("catalog/market_bars/releases/second.json")
+        assert store.get("catalog/market_bars/releases/second.json").body
         raise OSError("interrupted")
 
-    monkeypatch.setattr(store, "compare_and_swap", fail_before_pointer)
+    monkeypatch.setattr(store, "replace", fail_before_pointer)
     with pytest.raises(OSError, match="interrupted"):
         catalog.publish("market_bars", successor)
     assert catalog.resolve("market_bars") == previous
@@ -106,14 +106,14 @@ def test_stale_writer_reloads_before_adding_its_partition(monkeypatch):
         update={"release_id": "lose", "parent_release_id": "first", "files": parts[::2]}
     )
     barrier = Barrier(2)
-    original = store.compare_and_swap
+    original = store.replace
 
-    def update_together(*args):
+    def update_together(*args, **kwargs):
         barrier.wait(timeout=10)
-        return original(*args)
+        return original(*args, **kwargs)
 
     with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
-        patch.setattr(store, "compare_and_swap", update_together)
+        patch.setattr(store, "replace", update_together)
         attempts = [
             (release, pool.submit(catalog.publish, "market_bars", release))
             for release in (winner, loser)
@@ -181,7 +181,7 @@ def test_publication_validates_custom_registry_snapshot():
     row = make_bar(date(2026, 1, 1)) | {"provider_symbol": "CUSTOM-USD"}
     files = write_partitions(store, contract, [row], registry=registry)
     key = f"catalog/registry/{registry.version}.json"
-    store.put_immutable(key, registry.model_dump_json().encode(), {})
+    store.put_if_absent(key, registry.model_dump_json().encode())
     release = DatasetRelease(
         dataset_id="market_bars", release_id="custom", registry_key=key, files=files
     )
@@ -196,7 +196,7 @@ def test_recovery_verifies_ancestor_and_rejects_stale_pointer_etag():
     files = write_partitions(store, load_contract(dataset, 1), [make_bar(date(2026, 1, 1))])
     known_good = DatasetRelease(dataset_id=dataset, release_id="good", files=files)
     catalog.publish(dataset, known_good)
-    _, old_etag = store.get_versioned("catalog/market_bars/latest.json")
+    old_etag = store.get("catalog/market_bars/latest.json").etag
     next_release = known_good.model_copy(update={"release_id": "new", "parent_release_id": "good"})
     catalog.publish(dataset, next_release)
     with pytest.raises(WriteConflict):
@@ -205,7 +205,7 @@ def test_recovery_verifies_ancestor_and_rejects_stale_pointer_etag():
     assert catalog.resolve(dataset) == known_good
     assert catalog.resolve(dataset, "new") == next_release
     with pytest.raises(WriteConflict):
-        store.compare_and_swap("catalog/market_bars/latest.json", b"stale update", old_etag)
+        store.replace("catalog/market_bars/latest.json", b"stale update", expected_etag=old_etag)
 
 
 def test_recovery_fails_if_old_file_content_changed():
@@ -225,8 +225,7 @@ def test_recovery_fails_if_old_file_content_changed():
         files=write_partitions(store, compact, [make_bar(date(2026, m, 1)) for m in (1, 2)]),
     )
     catalog.publish(dataset, latest)
-    _, etag = store.get_versioned(first[0].key)
-    store.compare_and_swap(first[0].key, b"corrupted", etag)
+    store.put(first[0].key, b"corrupted")
     with pytest.raises(DigestMismatch):
         catalog.recover(dataset, "old", expected_release_id="new")
     assert catalog.resolve(dataset) == latest

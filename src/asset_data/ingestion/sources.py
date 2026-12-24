@@ -24,6 +24,7 @@ from asset_data.ingestion.file_import import ImportMapping, import_file, parse_f
 from asset_data.registry.loader import Registry
 from asset_data.settings import Settings
 from asset_data.storage.object_store import ObjectStore, raw_key
+from asset_data.storage.writes import write_immutable
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ class Evidence:
 
     def save(self, content: bytes, when: datetime, metadata: dict[str, Any]) -> None:
         key = raw_key(self.provider_id, self.source_dataset, when, self.run_id, content)
-        self.store.put_immutable(key, content, {})
+        write_immutable(self.store, key, content)
         evidence = dict(
             metadata,
             source=self.provider_id,
@@ -66,7 +67,7 @@ class Evidence:
             mapping_version=self.mapping_version,
         )
         manifest = f"ops/runs/{self.run_id}/raw/{uuid4().hex}.json"
-        self.store.put_immutable(manifest, json.dumps(evidence, sort_keys=True).encode(), {})
+        write_immutable(self.store, manifest, json.dumps(evidence, sort_keys=True).encode())
         self.keys.append(key)
         self.manifests.append(manifest)
         self.captured_at = when

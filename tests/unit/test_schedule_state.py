@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from asset_data.orchestration.planner import DatasetSchedule, PlannedJob
 from asset_data.orchestration.state import Checkpoints, run_schedule
 from asset_data.settings import Settings
 from asset_data.storage.catalog import ReleaseCatalog
-from asset_data.storage.object_store import MemoryObjectStore
+from asset_data.storage.object_store import MemoryObjectStore, ObjectMetadata
 
 
 class Publisher:
@@ -46,11 +47,18 @@ def test_last_failed_source_appears_in_cycle_release() -> None:
 
 def test_published_job_recovers_checkpoint() -> None:
     class InterruptCheckpoint(MemoryObjectStore):
-        def compare_and_swap(self, key: str, body: bytes, expected_etag: str | None) -> str:
+        def replace(
+            self,
+            key: str,
+            body: bytes,
+            *,
+            expected_etag: str,
+            metadata: Mapping[str, str] | None = None,
+        ) -> ObjectMetadata:
             if b'"checkpoint":"2026-07-01"' in body and self.interrupt:
                 self.interrupt = False
                 raise OSError("interrupted checkpoint")
-            return super().compare_and_swap(key, body, expected_etag)
+            return super().replace(key, body, expected_etag=expected_etag, metadata=metadata)
 
     store = InterruptCheckpoint()
     store.interrupt = True
@@ -64,7 +72,7 @@ def test_published_job_recovers_checkpoint() -> None:
     assert recovered.checkpoint == date(2026, 7, 1) and publisher.publish_count == 1
     assert report.counts["recovered"] == 1
     assert run_schedule(now, [schedule], store, publisher).counts["skipped"] == 1
-    assert store.get(report.report_key)
+    assert store.get(report.report_key).body
 
 
 def test_parallel_wakeup_honors_existing_attempt_lease() -> None:

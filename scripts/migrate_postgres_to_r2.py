@@ -45,6 +45,7 @@ from asset_data.storage.object_store import (
     key_segment,
 )
 from asset_data.storage.parquet import read_records, write_partitions
+from asset_data.storage.writes import write_immutable
 from quant_data_client import QuantDataClient
 from quant_data_client.client import _versions
 
@@ -96,8 +97,8 @@ def _transfer(
 ) -> bool:
     try:
         if not verify_only:
-            store.put_immutable(key, body, {})
-        if store.get(key) == body:
+            write_immutable(store, key, body)
+        if store.get(key).body == body:
             return True
         report.discrepancies.append(f"Stored bytes differ: {key}")
     except FileNotFoundError:
@@ -322,7 +323,7 @@ def _standard_files(connection, table, registry, refs, store, report, verify_onl
                 report.discrepancies.append(f"Contract rejected {table.fullname}/{row_id}")
         buffer = MemoryObjectStore()
         for part in write_partitions(buffer, contract, records):
-            _transfer(store, part.key, buffer.get(part.key), report, verify_only)
+            _transfer(store, part.key, buffer.get(part.key).body, report, verify_only)
             files.append(part)
             for row in read_records(buffer, part, columns=contract.business_key):
                 staged_keys.add(tuple(row[name] for name in contract.business_key))

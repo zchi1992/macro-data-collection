@@ -71,6 +71,8 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 ## Decision Log
 
 
+Keep the object store general. Its backends enforce atomic creation and ETag matching. The collector and publisher choose which objects are immutable and when identical retries are safe. Only use conditional writes for release pointers and checkpoints.
+
 On 2026-12-11 the implementation used an additive task branch. PostgreSQL, its explicit reader connection and the existing commands remain available during staging. The historical reconciliation and owner cutover gates still determine when these paths can be retired. The repository and distribution retain their current names until Task 7.
 
 On 2026-12-11 the owner selected a single progress checklist. Each task uses numbered test, implementation, verification, and commit steps. Update the four living sections at each milestone so a new contributor can resume from this file.
@@ -86,7 +88,7 @@ The staging CLI on the disposable S3 service produced one publication followed b
 
 The dump rehearsal used the pre-migration collector and two local ECB payloads. PostgreSQL 18 restored all nine tables. Two business keys, four canonical versions, two raw hashes, and eight current, revision and point-in-time comparisons reconciled. The staging writer and read-only verifier produced byte-identical JSON reports. These samples establish the verification procedure. The owner's archive and private staging bucket are still needed to measure coverage of the actual history.
 
-The checkout passed `uv lock --check`, `uv run ruff check .`, `uv run pyright`, both repository workflow/documentation validators, and all 123 tests with disposable PostgreSQL 18. The final reconciliation checked every current selection and version identity as well as the eight sample queries. The all-key comparison holds one dataset's projected rows in memory; size the rehearsal machine for the restored history.
+The checkout passed `uv lock --check`, `uv run ruff check .`, `uv run pyright`, both repository workflow/documentation validators, and all 129 tests with disposable PostgreSQL 18. The final reconciliation checked every current selection and version identity as well as the eight sample queries. The all-key comparison holds one dataset's projected rows in memory; size the rehearsal machine for the restored history.
 
 ## Context, scope, and recovery
 
@@ -215,22 +217,26 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 
 
 **Files:**
-- Create: `src/asset_data/storage/object_store.py` (immutable writes, digest checks and conditional pointer replacement)
+- Create: `src/asset_data/storage/object_store.py` (reads, digest checks and atomic writes)
+- Create: `src/asset_data/storage/writes.py` (immutable retries and conditional updates)
 - Create: `src/asset_data/storage/parquet.py`
 - Create: `src/asset_data/storage/catalog.py`
 - Modify: `src/asset_data/settings.py`, `.env.example`, `pyproject.toml`, `uv.lock`
 - Test: `tests/unit/test_object_store.py`, `tests/unit/test_release_catalog.py`, `tests/unit/test_parquet_layout.py`
 
 **Interfaces:**
-- `ObjectStore.put_immutable(key: str, body: bytes, metadata: Mapping[str, str]) -> StoredObject`
-- `ObjectStore.get(key: str) -> bytes`
+- `ObjectStore.get(key: str) -> StoredObject` returns verified bytes and metadata from the same read.
+- `ObjectStore.put(key: str, body: bytes, *, metadata: Mapping[str, str] | None = None) -> ObjectMetadata` creates or overwrites an object.
+- `ObjectStore.put_if_absent(key: str, body: bytes, *, metadata: Mapping[str, str] | None = None) -> ObjectMetadata` raises `WriteConflict` if the key already exists.
+- `ObjectStore.replace(key: str, body: bytes, *, expected_etag: str, metadata: Mapping[str, str] | None = None) -> ObjectMetadata` raises `WriteConflict` if the key is missing or its ETag differs.
+- `ObjectMetadata` contains the key, the opaque `etag` and metadata including the computed SHA-256 digest. `StoredObject` adds the object body.
 - `ReleaseCatalog.publish(dataset_id: str, release: DatasetRelease) -> None`
 - `ReleaseCatalog.resolve(dataset_id: str, release_id: str | None = None) -> DatasetRelease`
 - `DatasetRelease` lists immutable file keys, SHA-256, row count, date bounds, contract ID and version, file partition values and layout, source runs, quality report, and per-source outcomes/freshness.
 
 1. Write `tests/unit/test_release_catalog.py::test_failed_publish_preserves_previous_release`. Publish a known release, upload its successor's files and manifest, then inject a failure immediately before the latest pointer update. The decisive assertion is `assert catalog.resolve('market_bars') == previous`.
 2. Run `uv run pytest -q tests/unit/test_release_catalog.py::test_failed_publish_preserves_previous_release`. Expect a failure on the missing behavior or interface.
-3. Test that an existing immutable object cannot be overwritten and its digest is verified on read.
+3. Test all four operations on both backends. Verify that `write_immutable` accepts identical retries, rejects changed bytes and never overwrites an existing object. Check that reads detect a digest mismatch.
 4. Drive the Parquet writer from the admitted contract. Test an unpartitioned small dataset and a year/month policy for bars. Backfill an earlier observation and verify its raw and standard keys use ingestion and trading dates respectively. Repartition a later release and read both old and new releases by manifest.
 5. Test manifest-first publication: upload files and manifest, validate them, then update `latest.json`; injected failure before pointer update leaves the previous release resolvable.
 6. Add PyArrow and boto3, implement the settings listed in “Enable and verify Cloudflare R2”, and keep unit tests on a local S3-compatible backend. Record the live staging probe result separately from fixture results before connecting the collector.
@@ -363,6 +369,8 @@ The migration is accepted when all existing sources collect and publish through 
 
 ## Revision note
 
+
+Updated Task 2 to separate the four object store operations from retry and publication policies. Both the in-memory backend and the local S3 emulator passed the same conditional write tests.
 
 Implemented the pre-cutover paths on the migration branch and recorded the fixture, dump-restore and installed-client evidence. GitHub listed only the bot pull request environment during this rehearsal. The staging workflow and production naming milestones require owner-side setup and acceptance.
 

@@ -21,6 +21,7 @@ from asset_data.settings import Settings
 from asset_data.storage.catalog import DatasetRelease, ReleaseCatalog, SourceOutcome
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
 from asset_data.storage.parquet import read_records, write_partitions
+from asset_data.storage.writes import write_immutable
 
 if TYPE_CHECKING:
     from asset_data.orchestration.planner import PlannedJob
@@ -296,7 +297,7 @@ class CollectionRunner:
                     continue
                 return previous
             registry_key = f"catalog/registry/{self.registry.version}.json"
-            self.store.put_immutable(registry_key, self.registry.model_dump_json().encode(), {})
+            write_immutable(self.store, registry_key, self.registry.model_dump_json().encode())
             additions = [r for updates in changed.values() for r in updates]
             files = list(previous.files) if previous else []
             if additions:
@@ -365,7 +366,7 @@ class CollectionRunner:
     def _save_report(self, run_id: str, dataset_id: str, outcomes: dict[str, SourceOutcome]) -> str:
         report_key = f"ops/runs/{run_id}/{dataset_id}/{uuid4().hex}.json"
         document = {source: result.model_dump(mode="json") for source, result in outcomes.items()}
-        self.store.put_immutable(report_key, json.dumps(document, sort_keys=True).encode(), {})
+        write_immutable(self.store, report_key, json.dumps(document, sort_keys=True).encode())
         self.last_report_key = report_key
         return report_key
 

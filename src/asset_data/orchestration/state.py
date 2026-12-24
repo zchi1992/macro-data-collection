@@ -18,6 +18,7 @@ from asset_data.orchestration.planner import (
 )
 from asset_data.storage.catalog import ReleaseCatalog
 from asset_data.storage.object_store import ObjectStore, WriteConflict
+from asset_data.storage.writes import write_if_unchanged, write_immutable
 
 
 class JobRunner(Protocol):
@@ -40,21 +41,23 @@ class Checkpoints:
         for schedule in schedules:
             key = schedule.key
             try:
-                body, etag = self.store.get_versioned(f"ops/checkpoints/{key}.json")
+                obj = self.store.get(f"ops/checkpoints/{key}.json")
             except FileNotFoundError:
                 self.versions[key] = None
                 state.streams[key] = StreamState()
             else:
-                self.versions[key] = etag
-                state.streams[key] = StreamState.model_validate_json(body)
+                self.versions[key] = obj.etag
+                state.streams[key] = StreamState.model_validate_json(obj.body)
         return state
 
     def save(self, key: str, stream: StreamState) -> None:
-        self.versions[key] = self.store.compare_and_swap(
+        saved = write_if_unchanged(
+            self.store,
             f"ops/checkpoints/{key}.json",
             stream.model_dump_json().encode(),
-            self.versions[key],
+            expected_etag=self.versions[key],
         )
+        self.versions[key] = saved.etag
 
 
 def repair_after_rollback(
@@ -247,5 +250,5 @@ def run_schedule(
         counts=dict(Counter(item.status for item in items)),
         dataset_releases=releases,
     )
-    store.put_immutable(report.report_key, report.model_dump_json().encode(), {})
+    write_immutable(store, report.report_key, report.model_dump_json().encode())
     return report

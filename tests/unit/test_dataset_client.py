@@ -41,7 +41,7 @@ def publish(store, release_id, rows, *, dataset=SERIES, previous=None, registry=
     registry_key = None
     if registry:
         registry_key = f"catalog/registry/{registry.version}.json"
-        store.put_immutable(registry_key, registry.model_dump_json().encode(), {})
+        store.put_if_absent(registry_key, registry.model_dump_json().encode())
     files = write_partitions(store, load_contract(dataset, 1), rows)
     release = DatasetRelease(
         release_id=release_id,

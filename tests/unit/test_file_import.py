@@ -51,7 +51,7 @@ def test_partial_import_records_failed_source(tmp_path: Path) -> None:
     assert release.outcomes["wind"].status == "failed"
     assert release.outcomes["wind"].last_success_at == previous.outcomes["wind"].last_success_at
     assert release.outcomes["wind"].missing_ranges
-    assert store.get(release.outcomes["wind"].raw_keys[0]) == path.read_bytes()
+    assert store.get(release.outcomes["wind"].raw_keys[0]).body == path.read_bytes()
     rows = [row for file in release.files for row in read_records(store, file)]
     assert sorted((row["provider_id"], Decimal(str(row["value"]))) for row in rows) == [
         ("ecb", Decimal("1.175")),
@@ -91,7 +91,7 @@ def test_repeat_import_and_correction(tmp_path: Path, suffix: str) -> None:
     assert again.files == first.files
     assert again.release_id == first.release_id
     assert runner.last_report_key.startswith("ops/runs/two/")
-    assert store.get(runner.last_report_key)
+    assert store.get(runner.last_report_key).body
     write("1.21")
     corrected = runner.ingest(
         "series_observations", [wind], DAY, DAY, "three", NOW + timedelta(days=2)
@@ -122,7 +122,7 @@ def test_invalid_wind_dimensions_block_every_row(tmp_path: Path, broken: str) ->
         runner.ingest(
             "series_observations", [FileInput(path, wind_mapping())], DAY, DAY, "bad", NOW
         )
-    assert runner.store.get(failure.value.outcomes["wind"].raw_keys[0]) == path.read_bytes()
+    assert runner.store.get(failure.value.outcomes["wind"].raw_keys[0]).body == path.read_bytes()
     with pytest.raises(FileNotFoundError):
         runner.catalog.resolve("series_observations")
 
@@ -144,7 +144,7 @@ def test_null_export_value_is_retained_only_in_raw_and_missing_ranges(tmp_path: 
     )
     assert sum(f.row_count for f in release.files) == 1
     assert release.outcomes["wind"].missing_ranges == ["2026-07-02"]
-    assert runner.store.get(release.outcomes["wind"].raw_keys[0]) == path.read_bytes()
+    assert runner.store.get(release.outcomes["wind"].raw_keys[0]).body == path.read_bytes()
 
 
 def test_identical_wind_data_after_failed_import_publishes_recovered_status(tmp_path: Path) -> None:

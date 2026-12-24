@@ -12,6 +12,7 @@ from asset_data.contracts import load_contract
 from asset_data.registry.loader import Registry
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
 from asset_data.storage.parquet import ParquetFile, read_records, verify_file
+from asset_data.storage.writes import write_if_unchanged, write_immutable
 
 
 class SourceOutcome(BaseModel):
@@ -58,11 +59,11 @@ class ReleaseCatalog:
         self.store = store
 
     def _pointer(self, dataset_id: str) -> tuple[_Pointer, str]:
-        body, etag = self.store.get_versioned(f"catalog/{key_segment(dataset_id)}/latest.json")
-        pointer = _Pointer.model_validate_json(body)
+        obj = self.store.get(f"catalog/{key_segment(dataset_id)}/latest.json")
+        pointer = _Pointer.model_validate_json(obj.body)
         if pointer.manifest_key != _manifest_key(dataset_id, pointer.release_id):
             raise ValueError("Latest pointer contains an inconsistent manifest key")
-        return pointer, etag
+        return pointer, obj.etag
 
     def resolve(self, dataset_id: str, release_id: str | None = None) -> DatasetRelease:
         pointer = None
@@ -70,7 +71,7 @@ class ReleaseCatalog:
             pointer, _ = self._pointer(dataset_id)
             release_id = pointer.release_id
         try:
-            body = self.store.get(_manifest_key(dataset_id, release_id))
+            body = self.store.get(_manifest_key(dataset_id, release_id)).body
         except FileNotFoundError as exc:
             if pointer is not None:
                 raise ValueError("Latest pointer refers to a missing release manifest") from exc
@@ -98,7 +99,7 @@ class ReleaseCatalog:
     def _pending(self, pointer: _Pointer, dataset_id: str) -> list[ParquetFile]:
         if pointer.capture_index_key is None:
             return []
-        body = self.store.get(pointer.capture_index_key)
+        body = self.store.get(pointer.capture_index_key).body
         if (
             pointer.capture_index_key
             != f"catalog/{dataset_id}/captures/{sha256(body).hexdigest()}.json"
@@ -115,7 +116,7 @@ class ReleaseCatalog:
         # The pointer stays small even when many manual imports reuse the same release.
         pending = self._pending(pointer, release.dataset_id)
         registry = (
-            Registry.model_validate_json(self.store.get(release.registry_key))
+            Registry.model_validate_json(self.store.get(release.registry_key).body)
             if release.registry_key
             else None
         )
@@ -124,7 +125,7 @@ class ReleaseCatalog:
             verify_file(self.store, contract, file, registry=registry)
         body = _capture_index.dump_json([*pending, *repeats])
         key = f"catalog/{release.dataset_id}/captures/{sha256(body).hexdigest()}.json"
-        self.store.put_immutable(key, body, {})
+        write_immutable(self.store, key, body)
         self._replace_pointer(release, expected_etag, key)
 
     def publish(
@@ -161,8 +162,8 @@ class ReleaseCatalog:
         if parent is not None:
             self._verify_history(self.resolve(dataset_id, parent), release)
         manifest = release.model_dump_json().encode()
-        self.store.put_immutable(key, manifest, {})
-        if self.store.get(key) != manifest:
+        write_immutable(self.store, key, manifest)
+        if self.store.get(key).body != manifest:
             raise ValueError("Manifest read-back differs from proposed release")
         self._replace_pointer(release, etag)
 
@@ -188,7 +189,7 @@ class ReleaseCatalog:
         contract = load_contract(release.dataset_id, release.contract_version)
         registry = None
         if release.registry_key is not None:
-            registry = Registry.model_validate_json(self.store.get(release.registry_key))
+            registry = Registry.model_validate_json(self.store.get(release.registry_key).body)
             if release.registry_key != f"catalog/registry/{registry.version}.json":
                 raise ValueError("Registry contents differ from the referenced version")
         for file in [*release.files, *release.repeated_files]:
@@ -239,6 +240,9 @@ class ReleaseCatalog:
             generation=uuid4().hex,
             capture_index_key=capture_index_key,
         )
-        self.store.compare_and_swap(
-            f"catalog/{release.dataset_id}/latest.json", pointer.model_dump_json().encode(), etag
+        write_if_unchanged(
+            self.store,
+            f"catalog/{release.dataset_id}/latest.json",
+            pointer.model_dump_json().encode(),
+            expected_etag=etag,
         )

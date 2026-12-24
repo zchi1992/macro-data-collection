@@ -80,7 +80,7 @@ class QuantDataClient:
 
     def _registry(self, release: DatasetRelease | None) -> Registry:
         if release and release.registry_key:
-            return Registry.model_validate_json(self.store.get(release.registry_key))
+            return Registry.model_validate_json(self.store.get(release.registry_key).body)
         return load_registry(default_config_root())
 
     def _releases(self) -> list[DatasetRelease]:

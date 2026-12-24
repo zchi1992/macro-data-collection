@@ -31,9 +31,9 @@ def test_export_preserves_all_versions_registry_and_audit(migration, legacy_snap
     assert report.datasets["series_observations"]["versions"] == 2
     assert report.datasets["series_observations"]["staged_business_keys"] == 1
     assert report.datasets["series_observations"]["staged_versions"] == 2
-    assert store.get(raw_key) == b"fixture response"
+    assert store.get(raw_key).body == b"fixture response"
     run_chunk = report.tables["ops.ingestion_runs"]["objects"][0]["key"]
-    archived_run = json.loads(store.get(run_chunk), parse_float=Decimal)
+    archived_run = json.loads(store.get(run_chunk).body, parse_float=Decimal)
     assert archived_run["manifest_json"]["numeric"] == Decimal("1.12345678901234567890123456789")
     assert {q["kind"] for q in report.samples} >= {"current", "revisions", "point_in_time"}
     assert all(q["match"] for q in report.samples)
@@ -82,7 +82,7 @@ def test_pinned_registry_adds_admission_without_changing_legacy_priority(
     release = ReleaseCatalog(store).resolve(
         "series_observations", report.releases["series_observations"]
     )
-    registry = Registry.model_validate_json(store.get(release.registry_key))
+    registry = Registry.model_validate_json(store.get(release.registry_key).body)
     mapping = registry.mapping_for("CREDIT_US_IG_OAS", "fred")
     assert mapping.priority == 9
     assert mapping.transform_json["contract_id"] == "series_observations"
@@ -104,4 +104,4 @@ def test_sp500_historical_unit_conversion_preserves_lossless_archive(
     rows = read_records(store, release.files[0])
     assert [row["unit"] for row in rows] == ["index_points", "index_points"]
     chunk = report.tables["canonical.series_observations"]["objects"][0]["key"]
-    assert all(json.loads(line)["unit"] == "unknown" for line in store.get(chunk).splitlines())
+    assert all(json.loads(line)["unit"] == "unknown" for line in store.get(chunk).body.splitlines())
