@@ -1,0 +1,41 @@
+dataset_id: market_bars
+version: 1
+family: Interval market data
+grain: One registered spot product at one venue during a closed UTC daily interval.
+business_key: [instrument_id, provider_id, venue, interval, bar_time_utc]
+fields:
+  instrument_id: {type: string}
+  provider_id: {type: string}
+  provider_symbol: {type: string}
+  available_at: {type: timestamp}
+  ingested_at: {type: timestamp}
+  vintage_source: {type: string}
+  quality_status: {type: string}
+  quality_flags: {type: string, nullable: true}
+  session_date: {type: date}
+  bar_time_utc: {type: timestamp}
+  venue: {type: string}
+  interval: {type: string}
+  open: {type: decimal}
+  high: {type: decimal}
+  low: {type: decimal}
+  close: {type: decimal}
+  volume: {type: decimal}
+  currency: {type: string}
+  price_type: {type: string}
+  adjusted_close: {type: decimal, nullable: true}
+  adjustment_type: {type: string, nullable: true}
+  settlement: {type: decimal, nullable: true}
+measures: OHLC are quoted currency per unit of base asset. Volume is in the base asset. The product registry identifies both currencies.
+dimensions: Product, venue and UTC daily bucket. The array is ordered as start epoch seconds, low, high, open, close and volume.
+time_semantics: bar_time_utc is the inclusive UTC start, ending exclusively at the next UTC midnight. session_date is the start date. ingested_at and available_at are the first UTC capture of each distinct version.
+missing_values: A missing bucket produces no row. Zero volume, when provided, is a real value. The source supplies no adjusted close, adjustment basis or settlement.
+provenance: provider_id, provider_symbol and venue preserve source identity. The release refers to the source run and its raw responses.
+deduplication: Compare consecutive source content for the same business key. Re-fetches preserve first availability and changed OHLCV yields a new version.
+quality_rules: [registered_mapping, finite_decimal, utc_daily_interval, ohlc_bounds, nonnegative_volume, availability_basis]
+mapping: config/instruments.yaml
+fixtures: [tests/fixtures/coinbase_candles.json]
+partition:
+  layout: year_month
+  date_field: session_date
+  rationale: Partition completed intervals by UTC trading month to support bounded date reads and historical backfills across instruments.

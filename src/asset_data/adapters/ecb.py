@@ -59,13 +59,28 @@ class EcbAdapter:
         try:
             text_content = response.content.decode("utf-8-sig")
             reader = csv.DictReader(io.StringIO(text_content))
-            required = {"TIME_PERIOD", "OBS_VALUE"}
+            dimensions = ["FREQ", "CURRENCY", "CURRENCY_DENOM", "EXR_TYPE", "EXR_SUFFIX"]
+            required = {"TIME_PERIOD", "OBS_VALUE", "KEY", *dimensions}
             if not reader.fieldnames or not required.issubset(reader.fieldnames):
-                raise ProviderSchemaError("ECB CSV is missing TIME_PERIOD or OBS_VALUE")
+                raise ProviderSchemaError("ECB CSV is missing required EXR dimensions or measures")
             records: list[SeriesObservation] = []
+            missing: list[date] = []
             for row in reader:
+                if row["KEY"] != f"{dataflow}.{key}" or [row[d] for d in dimensions] != key.split(
+                    "."
+                ):
+                    raise ProviderSchemaError("ECB series key or dimensions differ from mapping")
+                quote, base = row["CURRENCY"], row["CURRENCY_DENOM"]
+                if (quote, base) != (instrument.quote_currency, instrument.base_currency):
+                    raise ProviderSchemaError("ECB quotation direction differs from instrument")
+                source_unit = row.get("UNIT")
+                if source_unit and source_unit not in (quote, f"{quote} per {base}"):
+                    raise ProviderSchemaError("ECB source unit conflicts with quotation dimensions")
                 try:
                     observation_date = date.fromisoformat(row["TIME_PERIOD"])
+                    if not row["OBS_VALUE"]:
+                        missing.append(observation_date)
+                        continue
                     value = Decimal(row["OBS_VALUE"])
                 except (ValueError, InvalidOperation, KeyError) as error:
                     raise ProviderSchemaError(f"Invalid ECB observation: {row!r}") from error
@@ -76,7 +91,7 @@ class EcbAdapter:
                         provider_symbol=mapping.provider_symbol,
                         observation_date=observation_date,
                         value=value,
-                        unit=instrument.unit or row.get("UNIT") or "unknown",
+                        unit=f"{quote}_per_{base}",
                         frequency=instrument.frequency,
                         available_at=fetched_at,
                         vintage_source=VintageSource.INGESTION_SNAPSHOT,
@@ -88,7 +103,7 @@ class EcbAdapter:
             raise
         except UnicodeDecodeError as error:
             raise ProviderSchemaError("ECB returned invalid UTF-8", raw_response=raw) from error
-        return SeriesObservationBatch(raw=raw, records=records)
+        return SeriesObservationBatch(raw=raw, records=records, missing_periods=missing)
 
     def fetch_incremental(
         self,

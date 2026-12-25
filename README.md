@@ -13,6 +13,26 @@ ID 采集、归档、校验和版本化保存市场、利率、信用、外汇�
 
 完整状态见 [来源矩阵](docs/source_matrix.md)。
 
+## Try the versioned data path
+
+From a checkout with Python 3.13 and uv, use the ECB sample to exercise the
+scheduler, validation and Parquet release locally. The fixture run uses an
+in-memory store and makes no provider requests.
+
+```bash
+uv sync --frozen
+uv run asset-data schedule preview --now 2026-07-01T21:30:00Z
+uv run asset-data schedule run --fixture --offline --now 2026-07-01T21:30:00Z
+```
+
+For a persistent staging run, configure the private bucket, remove `--offline`
+and keep `--fixture`. The fixture uses the `fixtures/schedule/` prefix. Repeat
+the command with the same time to see the scheduler skip the published target.
+Use the release ID in the run report for a reproducible downstream read.
+The PostgreSQL commands below describe the legacy collector during migration.
+See [operations](docs/operations.md) for cutover and rollback and
+[downstream access](docs/downstream_access.md) for the reader interface.
+
 ## 快速启动
 
 要求：Python 3.13、uv、Docker Compose。

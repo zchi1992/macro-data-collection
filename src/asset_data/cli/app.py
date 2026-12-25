@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
@@ -17,8 +18,10 @@ from asset_data.adapters import (
     TreasuryAdapter,
 )
 from asset_data.adapters.base import AuthenticationError, ProviderAdapter
+from asset_data.cli.ingest import register_ingestion
 from asset_data.observability import configure_logging
-from asset_data.orchestration.schedule import due_groups
+from asset_data.orchestration.planner import ScheduleState, plan_due_jobs
+from asset_data.orchestration.schedule import due_groups, load_schedules
 from asset_data.orchestration.service import CollectionService, RunOutcome
 from asset_data.quality import QualityEngine, load_quality_rules
 from asset_data.registry.loader import Registry, load_registry, registry_rows
@@ -37,6 +40,9 @@ app.add_typer(registry_app, name="registry")
 app.add_typer(sources_app, name="sources")
 app.add_typer(quality_app, name="quality")
 app.add_typer(runs_app, name="runs")
+register_ingestion(app)
+schedule_app = typer.Typer(no_args_is_help=True)
+app.add_typer(schedule_app, name="schedule")
 
 EXIT_SUCCESS = 0
 EXIT_PARTIAL = 10
@@ -44,6 +50,93 @@ EXIT_CONFIG = 20
 EXIT_QUALITY = 30
 EXIT_UPSTREAM = 40
 EXIT_INTERNAL = 50
+
+
+@schedule_app.command("preview")
+def schedule_preview(
+    now: Annotated[str | None, typer.Option("--now")] = None,
+    state: Annotated[Path | None, typer.Option("--state", exists=True, dir_okay=False)] = None,
+) -> None:
+    """Plan from local configuration and an optional ScheduleState JSON snapshot."""
+    clock = _parse_datetime(now, "--now") if now else datetime.now(UTC)
+    schedules = load_schedules(_settings().config_root / "schedules.yaml")
+    snapshot = ScheduleState.model_validate_json(state.read_bytes()) if state else ScheduleState()
+    typer.echo(plan_due_jobs(clock, schedules, snapshot).model_dump_json(indent=2))
+
+
+@schedule_app.command("run")
+def schedule_run(
+    now: Annotated[str | None, typer.Option("--now")] = None,
+    fixture: Annotated[
+        bool, typer.Option("--fixture", help="Use the checked-in ECB sample.")
+    ] = False,
+    offline: Annotated[
+        bool, typer.Option("--offline", help="Keep fixture objects in memory.")
+    ] = False,
+) -> None:
+    """Publish due targets and persist retry state and a run report."""
+    from asset_data.ingestion.runtime import CollectionRunner
+    from asset_data.orchestration.state import run_schedule
+    from asset_data.storage.object_store import MemoryObjectStore, ObjectStore, S3ObjectStore
+
+    clock = _parse_datetime(now, "--now") if now else datetime.now(UTC)
+    settings = _settings()
+    if offline and not fixture:
+        typer.echo("--offline requires --fixture", err=True)
+        raise typer.Exit(EXIT_CONFIG)
+    if not fixture and not settings.r2_staging_accepted:
+        typer.echo("Live scheduling requires ASSET_DATA_R2_STAGING_ACCEPTED=true", err=True)
+        raise typer.Exit(EXIT_CONFIG)
+    schedules = load_schedules(settings.config_root / "schedules.yaml")
+    prefix = "fixtures/schedule" if fixture else ""
+    if fixture:
+        schedules = [item for item in schedules if item.key == "ecb/series_observations/FX_EURUSD"]
+        if len(schedules) != 1:
+            typer.echo("ECB fixture schedule is missing", err=True)
+            raise typer.Exit(EXIT_CONFIG)
+    store: ObjectStore
+    try:
+        store = (
+            MemoryObjectStore() if offline else S3ObjectStore.from_settings(settings, prefix=prefix)
+        )
+    except ValueError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(EXIT_CONFIG) from error
+    report = run_schedule(
+        clock,
+        schedules,
+        store,
+        CollectionRunner(store, settings, fixture=fixture),
+    )
+    object_key = f"{prefix}/{report.report_key}" if prefix and not offline else report.report_key
+    typer.echo(
+        json.dumps(
+            {
+                **report.model_dump(mode="json"),
+                "object_key": object_key,
+                "bucket": None if offline else settings.r2_bucket,
+            },
+            indent=2,
+        )
+    )
+    if report.counts.get("failed"):
+        raise typer.Exit(EXIT_PARTIAL if report.counts.get("published") else EXIT_UPSTREAM)
+
+
+@schedule_app.command("repair")
+def schedule_repair(
+    dataset: Annotated[str, typer.Option("--dataset")],
+    from_release: Annotated[str, typer.Option("--from-release")],
+    restored_release: Annotated[str, typer.Option("--restored-release")],
+    fixture: Annotated[bool, typer.Option("--fixture")] = False,
+) -> None:
+    """After a guarded catalog rollback, requeue lost jobs while writers are paused."""
+    from asset_data.orchestration.state import repair_after_rollback
+    from asset_data.storage.object_store import S3ObjectStore
+
+    store = S3ObjectStore.from_settings(_settings(), prefix="fixtures/schedule" if fixture else "")
+    counts = repair_after_rollback(store, dataset, from_release, restored_release)
+    typer.echo(json.dumps({"requeued": counts}, indent=2))
 
 
 @db_app.command("upgrade")

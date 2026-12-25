@@ -1,4 +1,9 @@
 providers:
+  - provider_id: wind
+    name: Wind manual export
+    auth_type: manual
+    license_note: Authorized private import only. The synthetic fixture grants no export rights.
+    enabled: false
   - provider_id: us_treasury
     name: U.S. Department of the Treasury
     base_url: https://home.treasury.gov

@@ -1,5 +1,166 @@
 # Operations Runbook
 
+## Rehearse a historical migration
+
+Restore a PostgreSQL 16–18 dump into a disposable database and unpack the matching
+raw archive on the same host. Set `ASSET_DATA_DATABASE_URL` in the environment or
+ignored `.env` to that restore, using an account with SELECT on the legacy tables
+and read views. The URL uses the `postgresql+psycopg://` scheme. The source is
+opened in one repeatable-read, read-only transaction. Point `--raw-root` at the
+directory containing the provider subdirectories, for example `/restore/data/raw`.
+
+For the write rehearsal, configure the endpoint, bucket, writer access key ID
+and secret from `.env.example` for a private staging bucket. Run the conditional
+write probe once on that bucket before enabling multiple publishers. Pass the
+exact bucket name as `EXPECTED_BUCKET`. The probe removes its own test object.
+
+```bash
+uv sync --frozen
+uv run python scripts/verify_r2_staging.py EXPECTED_BUCKET
+umask 077
+uv run python scripts/migrate_postgres_to_r2.py --dry-run \
+  --raw-root /restore/data/raw --staging-prefix staging/rehearsal-01 > reports/dry-run.json
+uv run python scripts/migrate_postgres_to_r2.py \
+  --raw-root /restore/data/raw --staging-prefix staging/rehearsal-01 > reports/staged.json
+uv run python scripts/migrate_postgres_to_r2.py --verify-only \
+  --raw-root /restore/data/raw --staging-prefix staging/rehearsal-01 > reports/verified.json
+```
+
+Dry runs need only PostgreSQL and the local archive. They build the standard
+files and exercise pinned reads in memory. The write and verify commands use
+the same code revision, frozen dependencies and restore. Keep their reports
+private with the dump. They contain object inventories and sampled source
+values. A zero exit means all comparisons passed. A nonzero exit requires
+inspection of missing references, discrepancies and failed samples before cutover.
+
+The export keeps every column of each registry, canonical, raw manifest and
+operations table in primary-key order as content-addressed JSON Lines chunks
+under `legacy/`. Decimal, UUID and date/time columns use their exact string
+representations. Each raw object's digest is checked against the decompressed
+archived bytes. Contract-validated Parquet includes historical canonical
+versions. Pinned release registries retain the restored provider selection
+priorities and receive contract annotations for matching admitted symbols.
+Rows without a compatible definition block reconciliation.
+
+The legacy FRED adapter sometimes set an official vintage from the
+`realtime_start` in an ordinary response. The migration checks the archived
+request for the matching series, ALFRED output type and realtime window.
+An unsupported official-vintage claim blocks publication and identifies the
+source symbol and payload. For the admitted FRED SP500 price-index series,
+the old `unknown` unit can be identified as index points from the symbol
+and request. The report counts this conversion and the SQL archive keeps the
+original label.
+
+The report lists table counts and chunk hashes, PostgreSQL and standard business-key
+and version counts, raw keys and digests, and dataset release IDs. Each dataset's
+`versions_by_key` comparison matches all source-specific version numbers, values,
+quality and current flags, including quarantined versions. Its `current`
+comparison checks the pinned reader's selected provider and version against
+the SQL read view for every logical key. Both checks report the full mismatch
+count and identify up to five example keys on failure. Separately, up to five
+instrument/date pairs per dataset are sampled, prioritizing multiple providers
+and revisions. Series checks compare current values, revision histories and
+point-in-time results around availability boundaries against the SQL read views.
+Compare the two expected/actual values in any failed sample. For full source
+lineage, join an archived canonical row's `raw_payload_id` to `raw.payloads`
+in the export, then locate the raw key using its source, dataset, UTC fetch date,
+run ID and SHA-256. Successful reports are also stored at
+`ops/migrations/<snapshot_id>/report.json` inside the staging prefix.
+
+A rerun against the same backup and prefix verifies or reuses immutable objects.
+Use a fresh `staging/NAME` for a changed snapshot. The write mode can fill in
+missing immutable objects after a failed attempt. Verify-only reads the staged
+bytes and release pointers without repairs. Preserve earlier successful
+rehearsals and the original dump/raw pair while investigating discrepancies.
+
+## Collect a provider or import a manual Wind export
+
+After the conditional-write probe succeeds for the configured private staging
+bucket, set `ASSET_DATA_R2_STAGING_ACCEPTED=true` for the manual collector.
+Manual commands publish at that bucket's root. Keep licensed Wind exports and
+locally reviewed mapping files outside GitHub. The template in
+`config/import_mappings/wind.yaml` documents the expected fields. Its
+`authorized` and `admitted` flags default to false. Use a reviewed mapping
+that records both storage authorization and contract admission for the actual
+export, instruments and units.
+
+```bash
+uv run asset-data ingest collect --provider ny_fed --instrument RATE_US_SOFR \
+  --start 2026-07-01 --end 2026-07-02
+uv run asset-data ingest wind --help
+uv run asset-data ingest wind /private/exports/authorized.csv \
+  --mapping /private/mappings/reviewed.yaml --start 2026-07-01 --end 2026-07-02
+```
+
+The Wind command also accepts Parquet. Both commands print the dataset ID,
+release ID and run report key. Replaying an identical successful input reuses
+its prior data release and records the new raw attempt and report.
+
+If a late capture would duplicate an already published transition, the collector
+reports a conflict and leaves the current release usable. Reconstruct the
+affected history in staging from the verified release preceding both captures.
+Replay the archived inputs in capture-time order and compare pinned reads
+before selecting the corrected release.
+
+## Owner cutover and rollback
+
+1. Pause legacy cron/launchd writes and new R2 publishers. Record the legacy
+   runtime configuration, last successful runs, code revision and previous
+   production release IDs. Back up PostgreSQL and the raw directory together.
+2. Restore the final dump and matched raw volume. Repeat the dry run, staging
+   export and verification under a fresh prefix. This full snapshot captures
+   all changes since the rehearsal, including revisions and failed runs.
+3. Have the owner accept the final inventory and pinned-reader comparisons.
+   Prepare a separate private production bucket with separate credentials.
+   Copy verified raw and legacy objects, standard files, registry snapshots
+   and the report under their relative keys into the empty production namespace.
+   Preserve SHA-256 metadata and read the objects back. For each reported
+   dataset, load its pinned staging manifest and publish that manifest with
+   `ReleaseCatalog(production_store).publish(dataset_id, release)`. This
+   verifies the files and conditionally installs the production pointer.
+   Keep writers paused until every accepted dataset resolves.
+4. Point downstream read-only credentials and the scheduled writer at the
+   accepted production bucket. Run one scheduled collection. Inspect the run
+   report, source outcomes and checkpoint. Read both the fixed migration
+   release and the new release for the same instrument/date, and record both
+   release IDs. [Staging collection and scheduler recovery](../.agent/shared/docs/GITHUB_ACTIONS.md#staging-collection)
+   and [direct reader examples](downstream_access.md) describe these checks.
+5. If checks fail, stop the new publishers, restore the saved legacy runtime
+   and reader configuration, and resume the old collector from its PostgreSQL
+   checkpoint. Retain the database, raw volume, R2 objects and reconciliation
+   evidence. For a release-level rollback within an accepted R2 deployment,
+   read the current ID and use the guarded recovery operation below. A competing
+   pointer update requires rereading the current manifest before deciding to retry.
+
+```python
+from asset_data.settings import get_settings
+from asset_data.storage.catalog import ReleaseCatalog
+from asset_data.storage.object_store import S3ObjectStore
+
+catalog = ReleaseCatalog(S3ObjectStore.from_settings(get_settings()))
+catalog.recover("market_bars", "KNOWN_GOOD_RELEASE_ID", expected_release_id="CURRENT_RELEASE_ID")
+```
+
+Keep writers paused while reconciling the scheduler checkpoints for the
+restored release. The repair requeues tasks present only on the abandoned
+release history and can be repeated before resuming writers.
+
+```bash
+uv run asset-data schedule repair --dataset market_bars \
+  --from-release CURRENT_RELEASE_ID --restored-release KNOWN_GOOD_RELEASE_ID
+```
+
+The legacy service, PostgreSQL CI coverage, compose service, and database client
+remain available through owner acceptance. The migration tests exercise a fresh
+PostgreSQL database on a disposable server and an S3-compatible test store.
+Use `uv run pytest tests/migration` for those checks. The fixture reads an
+explicit `MIGRATION_TEST_ADMIN_URL`, a configured `ASSET_DATA_DATABASE_URL`,
+or starts PostgreSQL with Testcontainers. Use a disposable server with database
+creation privileges when providing a test URL. Storage and reader fixture
+tests also run in the regular unit suite.
+
+## Legacy PostgreSQL operations
+
 ## 初始化
 
 ```bash

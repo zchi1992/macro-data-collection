@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import httpx
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
@@ -9,9 +9,18 @@ from asset_data.adapters.base import AdapterError, AuthenticationError, RateLimi
 
 
 class ResilientHttpClient:
-    def __init__(self, *, timeout_seconds: float = 30.0, attempts: int = 4) -> None:
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float = 30.0,
+        attempts: int = 4,
+        transport: httpx.BaseTransport | None = None,
+        on_response: Callable[[httpx.Response], None] | None = None,
+    ) -> None:
         self._client = httpx.Client(
             timeout=httpx.Timeout(timeout_seconds),
+            transport=transport,
+            event_hooks={"response": [on_response]} if on_response else None,
             follow_redirects=True,
             headers={"User-Agent": "cross-asset-data/0.1 (+data-research)"},
         )
@@ -42,7 +51,8 @@ class ResilientHttpClient:
         try:
             response = self._client.get(url, params=params)
         except httpx.HTTPError as error:
-            raise AdapterError(str(error)) from error
+            # HTTP exception strings may contain API keys in request URLs.
+            raise AdapterError(f"Provider request failed ({type(error).__name__})") from error
         if response.status_code in (401, 403):
             raise AuthenticationError(f"Authentication failed with HTTP {response.status_code}")
         if response.status_code == 429:

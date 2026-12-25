@@ -70,11 +70,15 @@ class NyFedAdapter:
             if not isinstance(rows, list):
                 raise ProviderSchemaError("NY Fed response is missing refRates")
             records: list[SeriesObservation] = []
+            missing: list[date] = []
             for unknown_row in cast(list[object], rows):
                 if not isinstance(unknown_row, dict):
                     continue
                 row = cast(dict[str, Any], unknown_row)
                 if row.get("type") == "SOFR":
+                    if "percentRate" in row and row["percentRate"] in (None, ""):
+                        missing.append(date.fromisoformat(str(row.get("effectiveDate"))))
+                        continue
                     records.append(self._normalize_row(row, mapping, instrument, fetched_at))
         except ProviderSchemaError as error:
             error.attach_raw(raw)
@@ -82,7 +86,7 @@ class NyFedAdapter:
         except ValueError as error:
             raise ProviderSchemaError("NY Fed returned invalid JSON", raw_response=raw) from error
         records.sort(key=lambda item: item.observation_date)
-        return SeriesObservationBatch(raw=raw, records=records)
+        return SeriesObservationBatch(raw=raw, records=records, missing_periods=missing)
 
     def fetch_incremental(
         self,

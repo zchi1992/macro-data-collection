@@ -1,0 +1,15 @@
+# Reviewed schema example for a synthetic daily FX export. Supply a private,
+# operator-approved mapping after verifying permission to store the source data.
+authorized: false
+admitted: false
+version: fx-daily-v1
+dataset_id: series_observations
+contract_version: 1
+symbols:
+  EURUSD.FX: FX_EURUSD
+columns:
+  provider_symbol: Symbol
+  observation_date: Date
+  value: Value
+  unit: Unit
+frequency: daily

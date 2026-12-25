@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     config_root: Path = Path("config")
     log_level: str = "INFO"
     fred_api_key: str | None = Field(default=None, repr=False)
+    r2_endpoint_url: str | None = None
+    r2_bucket: str | None = None
+    r2_access_key_id: str | None = Field(default=None, repr=False)
+    r2_secret_access_key: str | None = Field(default=None, repr=False)
+    r2_staging_accepted: bool = False
     http_timeout_seconds: float = 30.0
     max_http_attempts: int = 4
     market_lookback_sessions: int = 7

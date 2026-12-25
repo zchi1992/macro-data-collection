@@ -71,10 +71,7 @@ class FredAdapter:
         try:
             response = self.client.get(self.endpoint, params=params)
         except Exception as error:
-            if not (
-                self.include_vintages
-                and "does not exist in alfred" in str(error).lower()
-            ):
+            if not (self.include_vintages and "does not exist in alfred" in str(error).lower()):
                 raise
             params.pop("realtime_start", None)
             params.pop("realtime_end", None)
@@ -110,13 +107,18 @@ class FredAdapter:
             if not isinstance(observations, list):
                 raise ProviderSchemaError("FRED response is missing observations")
             records: list[SeriesObservation] = []
+            missing: set[date] = set()
             for unknown_item in cast(list[object], observations):
                 if not isinstance(unknown_item, dict):
                     raise ProviderSchemaError("FRED observation must be an object")
                 item = cast(dict[str, Any], unknown_item)
-                parsed = self._normalize_item(item, mapping, instrument, fetched_at)
+                parsed = self._normalize_item(
+                    item, mapping, instrument, fetched_at, official_vintages="output_type" in params
+                )
                 if parsed is not None:
                     records.append(parsed)
+                else:
+                    missing.add(date.fromisoformat(str(item.get("date"))))
         except ProviderSchemaError as error:
             error.attach_raw(raw)
             raise
@@ -128,7 +130,7 @@ class FredAdapter:
                 record.provider_vintage_date or date.min,
             )
         )
-        return SeriesObservationBatch(raw=raw, records=records)
+        return SeriesObservationBatch(raw=raw, records=records, missing_periods=sorted(missing))
 
     def fetch_incremental(
         self,
@@ -150,6 +152,8 @@ class FredAdapter:
         mapping: ProviderSymbolConfig,
         instrument: InstrumentConfig,
         fetched_at: datetime,
+        *,
+        official_vintages: bool,
     ) -> SeriesObservation | None:
         raw_value = item.get("value")
         if raw_value in (None, "."):
@@ -159,7 +163,7 @@ class FredAdapter:
             observation_date = date.fromisoformat(str(item["date"]))
         except (InvalidOperation, KeyError, ValueError) as error:
             raise ProviderSchemaError(f"Invalid FRED observation: {item!r}") from error
-        realtime_start_raw = item.get("realtime_start")
+        realtime_start_raw = item.get("realtime_start") if official_vintages else None
         provider_vintage_date = (
             date.fromisoformat(str(realtime_start_raw)) if realtime_start_raw else None
         )

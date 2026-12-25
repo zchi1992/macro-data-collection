@@ -1,2 +1,2 @@
-# Run every 30 minutes; the CLI decides whether a market or crypto group is due.
+# Legacy PostgreSQL rollback schedule. Use collect-data.yml to exercise the R2 scheduler.
 */30 * * * * cd /opt/macro-data-collection && UV_PROJECT_ENVIRONMENT=/opt/macro-data-collection/venv /usr/local/bin/uv run --frozen asset-data collect-due >> /var/log/asset-data.log 2>&1

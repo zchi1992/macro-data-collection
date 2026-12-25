@@ -196,7 +196,12 @@ class QualityEngine:
     ) -> list[QualityFlag]:
         all_flags: list[QualityFlag] = []
         duplicate_keys = Counter(
-            (record.instrument_id, record.provider_id, record.observation_date)
+            (
+                record.instrument_id,
+                record.provider_id,
+                record.observation_date,
+                record.provider_vintage_date,
+            )
             for record in records
         )
         range_rule_id = {
@@ -217,21 +222,14 @@ class QualityEngine:
                         _flag(rule, "Value is above configured range", {"value": str(record.value)})
                     )
             duplicate_rule = self.rules.get("duplicate_business_key")
-            key = (record.instrument_id, record.provider_id, record.observation_date)
+            key = (
+                record.instrument_id,
+                record.provider_id,
+                record.observation_date,
+                record.provider_vintage_date,
+            )
             if duplicate_rule and duplicate_rule.applies(asset_class) and duplicate_keys[key] > 1:
-                # Multiple official vintages for the same date are intentional.
-                vintage_dates = {
-                    item.provider_vintage_date
-                    for item in records
-                    if (
-                        item.instrument_id,
-                        item.provider_id,
-                        item.observation_date,
-                    )
-                    == key
-                }
-                if len(vintage_dates) <= 1:
-                    flags.append(_flag(duplicate_rule, "Duplicate series business key"))
+                flags.append(_flag(duplicate_rule, "Duplicate series key within one vintage"))
             _apply_flags(record, flags, self.rules)
             all_flags.extend(flags)
         return all_flags

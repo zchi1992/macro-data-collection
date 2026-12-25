@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from threading import Semaphore
 from uuid import UUID, uuid4
 
 from asset_data.adapters import AdapterError, AuthenticationError, ProviderAdapter
-from asset_data.adapters.base import ProviderSchemaError
+from asset_data.adapters.base import ProviderSchemaError, request_windows
 from asset_data.domain import MarketBarBatch, RawResponse, SeriesObservationBatch
 from asset_data.observability import get_logger
 from asset_data.quality import QualityEngine
@@ -174,7 +174,7 @@ class CollectionService:
                 )
             ]
         outcomes: list[ItemOutcome] = []
-        for chunk_start, chunk_end in _chunks(mapping.provider_id, start, end):
+        for chunk_start, chunk_end in request_windows(mapping.provider_id, start, end):
             item_id = self.repository.create_item(
                 run_id,
                 provider_id=mapping.provider_id,
@@ -370,20 +370,3 @@ class CollectionService:
                 status="parse_failed",
                 error_message=error_message[:4000],
             )
-
-
-def _chunks(provider_id: str, start: date, end: date) -> list[tuple[date, date]]:
-    days = {
-        "coinbase": 299,
-        "us_treasury": 365,
-        "fred": 365,
-        "ecb": 365,
-        "ny_fed": 365,
-    }.get(provider_id, 365)
-    chunks: list[tuple[date, date]] = []
-    cursor = start
-    while cursor <= end:
-        chunk_end = min(cursor + timedelta(days=days - 1), end)
-        chunks.append((cursor, chunk_end))
-        cursor = chunk_end + timedelta(days=1)
-    return chunks

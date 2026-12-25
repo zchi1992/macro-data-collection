@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import date
+from collections.abc import Iterator
+from datetime import date, timedelta
 from typing import Protocol, runtime_checkable
 
 from asset_data.domain import MarketBarBatch, RawResponse, SeriesObservationBatch
@@ -30,6 +31,14 @@ class ProviderSchemaError(AdapterError):
 
 
 Batch = MarketBarBatch | SeriesObservationBatch
+
+
+def request_windows(provider_id: str, start: date, end: date) -> Iterator[tuple[date, date]]:
+    days = 299 if provider_id == "coinbase" else 365
+    while start <= end:
+        last = min(start + timedelta(days=days - 1), end)
+        yield start, last
+        start = last + timedelta(days=1)
 
 
 @runtime_checkable
