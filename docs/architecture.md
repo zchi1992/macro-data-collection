@@ -44,7 +44,16 @@ reader and `src/asset_data_client/` for PostgreSQL compatibility.
 ├── .github/workflows/         Automated checks and collection triggers
 ├── config/
 │   ├── datasets/              Dataset definitions and contracts by business domain
-│   │   └── calendars/         Trading sessions and economic release dates
+│   │   ├── calendars/         Trading sessions and economic release dates
+│   │   ├── macro/             Economic indicators by country or region and topic
+│   │   ├── equities/          Stock prices, company profiles and financial statements
+│   │   ├── fixed_income/      Bond terms, yield curves and credit spreads
+│   │   ├── commodities/       Commodity spot prices and inventories
+│   │   ├── derivatives/       Futures and options contracts and prices
+│   │   ├── fx/                Exchange rates by currency pair
+│   │   ├── indices/           Index levels, constituents and weights
+│   │   ├── funds/             Fund holdings and net asset values
+│   │   └── crypto/            Cryptoasset prices and volumes by trading venue
 │   ├── fields/                Shared field types, descriptions and constraints
 │   ├── providers/             Source identities, access methods and usage terms
 │   ├── quality/               Reusable checks and thresholds
