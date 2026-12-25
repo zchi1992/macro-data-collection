@@ -1,70 +1,98 @@
 # Architecture
 
-## Source-backed dataset admission
+## System Overview
 
-1. Identify what one fact measures and which fields uniquely identify it across time.
-2. Inspect representative source bytes, observation dates, publication information, units,
-   revision markers and missing values. Record the evidence and usage-rights status in the source matrix.
-3. Compare with an admitted contract, including quotation direction, time basis and return methodology.
-4. Register a canonical instrument or map a compatible provider symbol. Record the approved
-   contract ID and version separately from the provider's endpoint dataset name.
-5. For a different grain or meaning, review the new contract and prove it with fixtures before
-   publishing. Start from the example in `config/contracts/template.yaml`. Admitted definitions
-   live at `config/contracts/<dataset_id>/v<version>.yaml`.
+Quantitative research projects often rely on overlapping datasets from multiple
+providers. Acquiring, cleaning, standardizing and integrating these datasets
+independently duplicates work and can lead to inconsistent interpretations.
+Changes to upstream interfaces, data availability and historical values also
+make previous analyses difficult to reproduce.
 
-Provider adapters interpret the original response. `standardize_record` binds the parsed fact
-to registered coordinates and `validate_record` checks the versioned field types, dimensions,
-units and timestamps before publication. An incompatible input remains raw until its mapping or
-contract is reviewed. A compatible nullable addition requires testing old files and readers.
-A changed key, unit or time definition requires an explicit version or dataset decision.
-A corrected value follows the existing contract and retains the prior data version.
+The platform centralizes data acquisition, validation, standardization and
+versioning. It preserves source data and its history, providing downstream
+applications with shared, consistent and traceable datasets. Consumers can
+access the latest data, reproduce a specific dataset version and retrieve
+information as it was known at a historical point in time.
 
-The scalar contract stores a Treasury point as a separate series with explicit curve and tenor.
-The market-bar contract covers UTC daily spot candles at the named venue. Select the contract by
-record meaning and key. Business topic and polling frequency alone cannot identify a record family.
+## Data Flow
 
-## 责任边界
-
-```text
-Official/licensed providers
-        ↓
-Provider adapters (HTTP, authentication, pagination, source schema)
-        ↓
-Immutable compressed payload + raw.payloads manifest
-        ↓
-Canonical Pydantic records + configured quality rules
-        ↓
-Versioned PostgreSQL canonical store
-        ↓
-read_api views → read-only Python client / SQL / optional DuckDB
+```mermaid
+sequenceDiagram
+    participant P as Provider
+    participant C as Collector
+    participant S as Storage
+    participant R as Reader
+    participant D as Downstream project
+    P->>C: Source data
+    C->>S: Archive original input and provenance
+    C->>C: Standardize, validate and identify revisions
+    C->>S: Publish a verified release
+    D->>R: Request latest or pinned release
+    R->>S: Resolve the release and read its records
+    S-->>R: Records and metadata
+    R-->>D: Query result and release ID
 ```
 
-平台只保存来源数据及其元数据，不计算研究特征。Provider symbols 只存在于
-`metadata.provider_symbols` 和来源追踪字段；跨项目接口只接受 canonical ID。
+## Code Map
 
-## 一致性与失败模型
+This is the target layout for the Quantitative Data Platform (QDP). During migration,
+look in `src/asset_data/` for the platform, `src/quant_data_client/` for the release
+reader and `src/asset_data_client/` for PostgreSQL compatibility.
 
-- HTTP 请求有 timeout、指数退避和有限重试；认证失败不重试。
-- 每个原始响应以 UUID 命名并使用独占创建，已有文件永不覆盖。
-- 归档完成后，在同一数据库事务中写入 payload manifest、canonical 版本和质量问题。
-- 同一 provider/dataset/instrument 使用 PostgreSQL transaction advisory lock。
-- 相同业务键且内容哈希相同不写新版本；内容改变时关闭旧版本并插入新版本。
-- 单个 instrument 失败不会中止其他 instrument；run 结果为 `success`、`partial` 或
-  `failed`。
+```text
+.
+├── .github/workflows/         Automated checks and collection triggers
+├── config/
+│   ├── datasets/              Dataset definitions and contracts by business domain
+│   │   └── calendars/         Trading sessions and economic release dates
+│   ├── fields/                Shared field types, descriptions and constraints
+│   ├── providers/             Source identities, access methods and usage terms
+│   ├── quality/               Reusable checks and thresholds
+│   └── schedules/             Collection windows, retries and catch-up policies
+├── docs/                      Architecture and operating guides
+├── scripts/                   Migration and operational tools
+├── src/
+│   ├── qdp/                   Platform and collector
+│   │   ├── metadata/          Dataset registry and schema resolution
+│   │   ├── providers/         Provider-specific requests and response parsing
+│   │   ├── calendars/         Session and release date calculations
+│   │   ├── ingestion/         Raw archives, revision detection and source freshness
+│   │   ├── transform/         Identifier, unit and time normalization
+│   │   ├── quality/           Contract validation and data quality checks
+│   │   ├── publication/       Snapshot assembly, verification and rollback
+│   │   ├── catalog/           Release manifests and current version pointers
+│   │   ├── storage/           Object access and Parquet I/O
+│   │   ├── orchestration/     Job planning, checkpoints and recovery
+│   │   ├── cli/               Operator commands
+│   │   └── settings.py        Runtime configuration
+│   └── qdp_client/            Read-only dataset discovery and queries
+└── tests/                     Source samples, module tests and dataset validation
+```
 
-## Vintage 语义
+| Boundary | How the modules work together |
+|---|---|
+| Definition | Each dataset declares its own contract and source mapping. Metadata resolves shared fields into the schema used for validation, storage and discovery. |
+| Scheduling | Orchestration uses calendar lookups and scheduling policies to decide when to run ingestion. Downstream projects can also query calendar datasets. |
+| Collection | Ingestion archives provider responses before parsing, then coordinates transformation and quality checks. Provider-specific formats stay inside providers. |
+| Publication | The publisher writes and verifies snapshot files through storage. The catalog makes a release visible by atomically updating its pointer. |
+| Consumption | The client resolves releases through the catalog and reads their data and metadata without running the collector. Downstream projects own analytical models and signals. |
 
-- `vintage_source=provider`：来源提供官方实时区间或 vintage date，例如 ALFRED。
-- `vintage_source=ingestion_snapshot`：来源没有官方 vintage，只能回答平台实际抓取后
-  的 point-in-time 状态。
-- `vintage_source=none`：来源明确不支持且平台没有可靠快照语义。
+### Source-backed dataset admission
 
-Python Client 的 `vintage=` 同时检查 `available_at`。它不会把平台首次启动前的数据快照
-伪装为当时可见的数据。
+Check a representative sample against the contract's business key, units and time semantics.
+Review any mismatch before approving a mapping. Verify the mapping with a source sample test.
 
-## 扩展边界
+## Architecture Invariants
 
-`LocalRawStore` 可替换为 S3-compatible RawStore，而无需改动 canonical schema。
-当分钟级数据导致日增量达到百万行后，再根据性能证据评估 TimescaleDB/ClickHouse；
-调度作业扩展到多流水线和多团队后再评估 Dagster/Prefect。
+- **Provenance.** Published records must be traceable to their inputs. Keep credentials
+  out of logs and archived request metadata.
+- **Quality.** Exclude failed or quarantined batches from published data. Preserve each
+  source's outcome even when other sources succeed.
+- **Reproducibility.** Raw captures and published releases are immutable. Corrections
+  preserve prior versions. A pinned release survives both later publications and rollbacks.
+- **Time.** A historical query must exclude information unavailable at its cutoff.
+  An observation date alone cannot establish when a value became known.
+- **Concurrency.** A stale writer must never overwrite a newer release pointer or checkpoint.
+- **Recovery.** If a job published before its checkpoint failed, a retry must recover that
+  release without publishing the same task again.
 
