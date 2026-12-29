@@ -61,6 +61,7 @@ class QuantDataClient:
         view = DOMAIN_VIEWS[dataset_id]
         release = self.catalog.resolve(view.source, self.release_id)
         registry = self.catalog.references(release)
+        projection = view.projection
         frame = self._query(
             release,
             matching_series(view, registry),
@@ -68,11 +69,10 @@ class QuantDataClient:
             end,
             "history",
             vintage,
-            view.columns,
+            list(projection),
             registry=registry,
         )
-        if view.measure:
-            frame = frame.rename(columns={"value": view.measure})
+        frame = frame.rename(columns=projection)
         frame.attrs.update(dataset_id=dataset_id, source_dataset_id=release.dataset_id)
         return frame
 

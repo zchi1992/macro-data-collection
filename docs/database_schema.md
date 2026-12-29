@@ -9,6 +9,11 @@ See the [dataset dictionary](datasets/index.md) for query-time projections.
 The schema below describes the legacy PostgreSQL source for migration.
 A release manifest identifies the exact file contract version and partition layout.
 
+Dataset views expose the provider code as `provider`. Both v1 Parquet formats
+retain the physical column `provider_id` and reference the shared `provider`
+definition. The legacy history methods retain `provider_id` for the code and
+`provider` for the display name.
+
 In `series_observations/v1` the logical key is instrument, provider and observation date.
 The Treasury mapping writes both `curve_id` and `tenor`; missing tenors have no row.
 In `market_bars/v1` the key is instrument, provider, venue, interval and UTC start.

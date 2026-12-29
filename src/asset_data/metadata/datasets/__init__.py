@@ -15,17 +15,18 @@ class DatasetView:
     country: str | None = None
 
     @property
-    def columns(self) -> tuple[str, ...]:
-        observation = ("value", "unit") if self.measure else ()
-        return (
-            "instrument_id",
-            *self.dimensions,
-            *observation,
-            "provider_id",
-            "provider_symbol",
-            "available_at",
-            "ingested_at",
-            "vintage_source",
-            "quality_status",
-            "quality_flags",
-        )
+    def projection(self) -> dict[str, str]:
+        """Map v1 file columns to the names exposed by the dataset view."""
+        columns = {"instrument_id": "instrument_id", **{key: key for key in self.dimensions}}
+        if self.measure:
+            columns.update(value=self.measure, unit="unit")
+        return {
+            **columns,
+            "provider_id": "provider",
+            "provider_symbol": "provider_symbol",
+            "available_at": "available_at",
+            "ingested_at": "ingested_at",
+            "vintage_source": "vintage_source",
+            "quality_status": "quality_status",
+            "quality_flags": "quality_flags",
+        }

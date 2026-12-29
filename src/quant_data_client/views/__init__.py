@@ -30,9 +30,7 @@ def describe(
         "measures": view.measures,
         "time_semantics": contract.time_semantics,
         "fields": {
-            view.measure if key == "value" and view.measure else key: contract.fields[
-                key
-            ].model_dump()
-            for key in view.columns
+            public: contract.fields[source].model_dump()
+            for source, public in view.projection.items()
         },
     }

@@ -22,8 +22,10 @@ The bar view uses `market_bars`. Each view inherits the release ID of its source
 See [source coverage](../source_matrix.md) for available feeds and
 [file contracts](../database_schema.md#versioned-file-contracts) for storage keys.
 
-All views identify the series or product with `instrument_id`. The selected source
-is recorded in `provider_id` and `provider_symbol`. Inspect `quality_status` and
+All views identify the series or product with `instrument_id`. The `provider` column
+contains the source code (for example, `ny_fed`), and `provider_symbol` contains
+the corresponding upstream identifier (for example, `525` for SOFR).
+Inspect `quality_status` and
 `quality_flags` for warnings. A missing observation stays missing.
 
 ## Reproduce a query

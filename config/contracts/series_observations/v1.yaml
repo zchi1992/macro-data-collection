@@ -5,7 +5,7 @@ grain: One provider's measure for one registered series and observation date.
 business_key: [instrument_id, provider_id, observation_date]
 fields:
   instrument_id: {ref: instrument_id}
-  provider_id: {ref: provider_id}
+  provider_id: {ref: provider}
   provider_symbol: {ref: provider_symbol}
   available_at: {ref: available_at}
   ingested_at: {ref: ingested_at}

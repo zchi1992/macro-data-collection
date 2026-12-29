@@ -64,6 +64,8 @@ def test_snapshot_visible_only_after_ingestion():
     assert before.empty and after["value"].tolist() == [12]
     assert before.columns.tolist() == after.columns.tolist()
     assert after.columns[-3:].tolist() == ["provider", "provider_priority", "vintage_rank"]
+    assert after["provider_id"].tolist() == ["ecb"]
+    assert after["provider"].tolist() == ["European Central Bank Data Portal"]
     assert after.attrs == {"dataset_id": SERIES, "release_id": "initial", "contract_version": 1}
 
 
@@ -208,7 +210,11 @@ def test_market_history_retains_optional_prices_and_latest_filters_by_instrument
     history = client.get_market_history(["CRYPTO_BTCUSD"], DAY, DAY)
     assert history["close"].tolist() == [108]
     assert client.get_market_history(["CRYPTO_BTCUSD"], DAY, DAY, vintage=DAY).empty
-    assert client.get_dataset("daily_spot_bars", start=DAY, end=DAY)["close"].tolist() == [108]
+    daily = client.get_dataset("daily_spot_bars", start=DAY, end=DAY)
+    assert daily["close"].tolist() == [108]
+    assert daily["provider"].tolist() == ["coinbase"]
+    assert "provider_id" not in daily
+    assert list(client.describe_dataset("daily_spot_bars")["fields"]) == list(daily)
     assert history["adjusted_close"].isna().all()
     assert client.get_latest_market(["CRYPTO_BTCUSD"])["close"].tolist() == [109]
     assert client.get_latest_market(["CRYPTO_ETHUSD"]).empty
@@ -376,6 +382,11 @@ def test_domain_views_keep_observation_grain_pinned_metadata_and_units():
     assert description["fields"]["oas_pct"]["type"] == "decimal"
     assert "percent" in description["measures"]
     result = pinned.get_dataset(name)
+    assert "provider_id" not in result
+    assert result["provider"].tolist() == ["fred", "fred"]
+    assert description["fields"]["provider"]["type"] == "string"
+    assert list(description["fields"]) == list(result)
+    assert list(pinned.get_dataset(name, vintage=DAY)) == list(result)
     assert result["oas_pct"].tolist() == [3, 1]
     assert result.attrs["release_id"] == "a"
     assert result.attrs["dataset_id"] == name
