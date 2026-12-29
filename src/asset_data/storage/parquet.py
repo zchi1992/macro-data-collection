@@ -22,6 +22,8 @@ def _schema(contract: DatasetContract) -> pa.Schema:
     types = {
         "string": pa.string(),
         "date": pa.date32(),
+        "time": pa.time64("us"),
+        "list[string]": pa.list_(pa.string()),
         "timestamp": pa.timestamp("us", tz="UTC"),
         "decimal": pa.decimal128(38, 12),
         "integer": pa.int64(),

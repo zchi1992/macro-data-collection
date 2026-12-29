@@ -22,8 +22,11 @@ def parse_file(
 ) -> tuple[list[SeriesObservation], list[date]]:
     if not mapping.admitted:
         raise ValueError("Wind export mapping has not been admitted")
-    required = {"provider_symbol", "observation_date", "value", "unit"}
-    if set(mapping.columns) != required or len(set(mapping.columns.values())) != len(required):
+    # Preserve prior mapping files and their hashes for archived imports.
+    code = "provider_code" if "provider_code" in mapping.columns else "provider_symbol"
+    required = {code, "observation_date", "value", "unit"}
+    distinct = len(set(mapping.columns.values())) == len(mapping.columns)
+    if not distinct or set(mapping.columns) - {"release_at"} != required:
         raise ValueError("Wind mapping requires distinct source columns for all canonical fields")
     if batch.content_type == "text/csv":
         reader = csv.DictReader(io.StringIO(batch.content.decode("utf-8-sig")), strict=True)
@@ -43,7 +46,7 @@ def parse_file(
         if None in row:
             raise ValueError("Unexpected extra CSV field")
         fields = {field: row[column] for field, column in mapping.columns.items()}
-        symbol = fields["provider_symbol"]
+        symbol = fields[code]
         instrument = registry.instrument(mapping.symbols[symbol])
         expected = registry.mapping_for(instrument.instrument_id, "wind")
         if (
@@ -61,6 +64,12 @@ def parse_file(
         if fields["value"] in ("", None):
             missing.append(period)
             continue
+        published = fields.get("release_at")
+        release_at = None
+        if published not in ("", None):
+            release_at = datetime.fromisoformat(str(published))
+            if release_at.utcoffset() is None:
+                raise ValueError("Wind release_at requires a timestamp with a UTC offset")
         records.append(
             SeriesObservation(
                 instrument_id=instrument.instrument_id,
@@ -70,6 +79,7 @@ def parse_file(
                 value=Decimal(str(fields["value"])),
                 unit=fields["unit"],
                 frequency=mapping.frequency,
+                release_at=release_at,
                 available_at=ingested_at,
                 observed_at=ingested_at,
                 vintage_source=VintageSource.INGESTION_SNAPSHOT,

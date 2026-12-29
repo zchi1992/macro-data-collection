@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -217,10 +218,15 @@ def test_api_quarantine_blocks_whole_file() -> None:
         Settings(),
         transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body)),
     )
-    with pytest.raises(IngestionFailed):
+    with pytest.raises(IngestionFailed) as failure:
         runner.ingest(
             "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, date(2026, 7, 2), "bad", NOW
         )
+    report = json.loads(runner.store.get(failure.value.report_key).body)
+    finding = report["ecb"]["quality_findings"][0]
+    assert finding["instrument_id"] == "FX_EURUSD"
+    assert finding["flags"][0]["rule_id"] == "fx_range"
+    assert finding["flags"][0]["severity"] == "error"
     with pytest.raises(FileNotFoundError):
         runner.catalog.resolve("series_observations")
 
@@ -330,6 +336,10 @@ def test_cross_source_quality_compares_visible_snapshots_in_either_order(order) 
     row = read_records(runner.store, release.files[-1])[0]
     assert row["quality_status"] == "warning"
     assert "cross_source_deviation" in row["quality_flags"]
+    report = json.loads(runner.store.get(release.quality_report["report_key"]).body)
+    finding = report[order[-1]]["quality_findings"][0]
+    assert finding["instrument_id"] == "RATE_US_SOFR"
+    assert finding["flags"] == json.loads(row["quality_flags"])
 
 
 def test_later_capture_cannot_change_an_earlier_official_vintages_quality() -> None:

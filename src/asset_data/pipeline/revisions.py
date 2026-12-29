@@ -10,6 +10,7 @@ from asset_data.domain import QualityStatus, SeriesObservation
 from asset_data.metadata.facts import fact_hash
 from asset_data.metadata.models import DatasetContract
 from asset_data.metadata.references import SourceReferences
+from asset_data.validate.batch import BatchQualityError
 from asset_data.validate.checks import QualityEngine
 
 type Row = dict[str, Any]
@@ -87,15 +88,15 @@ class ReleaseWindow:
         batches: dict[str, list[Row]],
         quality: QualityEngine,
         registry: SourceReferences,
-    ) -> tuple[dict[str, tuple[list[Row], list[Row]]], dict[str, str]]:
+    ) -> tuple[dict[str, tuple[list[Row], list[Row]]], dict[str, ValueError]]:
         """Only compare accepted transitions. Remove rejected peers before finalizing flags."""
         eligible: dict[str, tuple[list[Row], list[Row]]] = {}
-        failures: dict[str, str] = {}
+        failures: dict[str, ValueError] = {}
         for provider, batch in batches.items():
             try:
                 eligible[provider] = self.changes(batch)
             except ValueError as error:
-                failures[provider] = str(error)
+                failures[provider] = error
         if self.contract.dataset_id != "series_observations":
             return eligible, failures
 
@@ -106,12 +107,19 @@ class ReleaseWindow:
             checked: dict[str, tuple[list[Row], list[Row]]] = {}
             for provider, (updates, repeats) in eligible.items():
                 try:
-                    checked[provider] = (
+                    reviewed = (
                         [self._check_peers(row, quality, registry) for row in updates],
                         [self._check_peers(row, quality, registry) for row in repeats],
                     )
+                    if any(
+                        row["quality_status"] == QualityStatus.QUARANTINED
+                        for group in reviewed
+                        for row in group
+                    ):
+                        raise BatchQualityError(row for group in reviewed for row in group)
+                    checked[provider] = reviewed
                 except ValueError as error:
-                    failures[provider] = str(error)
+                    failures[provider] = error
             if checked.keys() == eligible.keys():
                 return checked, failures
             # A rejected batch may have generated warnings on a surviving batch.
@@ -149,8 +157,6 @@ class ReleaseWindow:
                 other_provider=provider,
                 other_value=peer["value"],
             )
-        if obs.quality_status == QualityStatus.QUARANTINED:
-            raise ValueError("Source batch failed cross_source_deviation")
         return row | {
             "quality_status": obs.quality_status,
             "quality_flags": json.dumps(

@@ -67,6 +67,12 @@ def _check_type(name: str, field: FieldSpec, value: object) -> None:
             valid = type(value) is date
         case "timestamp":
             valid = isinstance(value, datetime) and value.utcoffset() == timedelta(0)
+        case "time":
+            valid = isinstance(value, time) and value.tzinfo is None
+        case "list[string]":
+            valid = isinstance(value, list) and all(
+                isinstance(item, str) and bool(item.strip()) for item in cast(list[object], value)
+            )
         case "integer":
             valid = type(value) is int and -(2**63) <= value < 2**63
         case "decimal":
@@ -112,6 +118,9 @@ def validate_record(
     else:
         raise ValueError("Unknown availability basis")
     if contract.dataset_id == "series_observations":
+        published = cast(datetime | None, record.get("release_at"))
+        if published is not None and (mapping.provider_id != "wind" or published > ingested):
+            raise ValueError("Unsupported or future release_at for this source")
         _require(
             record,
             {
@@ -121,7 +130,6 @@ def validate_record(
                 "tenor": mapping.transform_json.get("tenor"),
                 "price_basis": instrument.metadata_json.get("price_basis"),
                 "adjusted_value": None,
-                "release_at": None,
             },
         )
     elif contract.dataset_id == "market_bars":

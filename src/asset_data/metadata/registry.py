@@ -10,7 +10,7 @@ import yaml
 
 from asset_data.metadata.datasets.markets import MARKETS
 from asset_data.metadata.datasets.rates import RATES
-from asset_data.metadata.models import DatasetContract, default_config_root
+from asset_data.metadata.models import DatasetContract, FieldSpec, default_config_root
 
 DOMAIN_VIEWS = MappingProxyType({**RATES, **MARKETS})
 
@@ -39,6 +39,17 @@ def _document(path: Path) -> dict[str, Any]:
     return cast(dict[str, Any], data)
 
 
+@lru_cache(maxsize=16)
+def _shared_fields(root: Path) -> dict[str, Any]:
+    return _document(root / "contracts" / "fields.yaml")
+
+
+def shared_field(name: str) -> dict[str, Any]:
+    """Describe a shared output field introduced by a domain view."""
+    field = _shared_fields(default_config_root())[name]
+    return FieldSpec.model_validate(field).model_dump()
+
+
 def load_contract(
     dataset_id: str, version: int, *, config_root: Path | None = None
 ) -> DatasetContract:
@@ -62,7 +73,7 @@ def _load_contract(root: Path, dataset_id: str, version: int) -> DatasetContract
             if len(cast(dict[str, Any], spec)) != 1 or not isinstance(spec["ref"], str):
                 raise ValueError(f"Invalid field reference for {name} in {path}")
             if shared is None:
-                shared = _document(root / "contracts" / "fields.yaml")
+                shared = _shared_fields(root)
             ref = spec["ref"]
             if ref not in shared:
                 raise ValueError(f"Unknown shared field {ref} in {path}")

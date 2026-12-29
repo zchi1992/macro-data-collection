@@ -1,9 +1,9 @@
-# Stable v1 definitions. Use a new reference for incompatible field changes.
+# Shared definitions. Keep the physical v1 fields stable for existing releases.
 instrument_id: {type: string, description: Stable identifier in the migration snapshot.}
 provider: {type: string, description: Upstream data provider.}
-provider_symbol: {type: string, description: Identifier in the source response or mapping.}
-available_at: {type: timestamp, description: Earliest supported availability in UTC.}
+provider_code: {type: string, description: Identifier in the source response or mapping.}
+observation_date: {type: date, description: Date of the observation or start of the observed interval.}
+observation_time: {type: time, nullable: true, description: UTC time of the observation or interval start when supplied.}
+release_at: {type: timestamp, nullable: true, description: Actual publication timestamp supplied by the provider in UTC.}
 ingested_at: {type: timestamp, description: Original UTC capture time.}
-vintage_source: {type: string, description: Evidence for the availability timestamp.}
-quality_status: {type: string, description: Outcome of the quality checks.}
-quality_flags: {type: string, nullable: true, description: Serialized quality findings.}
+quality_flags: {type: "list[string]", description: Distinct rule IDs for warnings on this row. Empty when no rules flagged it.}

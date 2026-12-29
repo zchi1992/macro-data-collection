@@ -22,12 +22,28 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
     assert registry.list_datasets() == ("market_bars", SERIES)
     scalar = registry.get_dataset(SERIES, 1)
     market = registry.get_dataset("market_bars", 1)
-    assert scalar.fields["available_at"] == market.fields["available_at"]
-    assert scalar.fields["available_at"].description
+    assert scalar.fields["provider_symbol"] == market.fields["provider_symbol"]
+    assert scalar.fields["provider_symbol"].description
     scalar.fields.clear()
     assert registry.get_dataset(SERIES, 1).fields
     with pytest.raises(ValueError):
         registry.get_dataset(SERIES, 2)
+
+
+def test_all_public_field_definitions_can_be_referenced(tmp_path):
+    from asset_data.metadata.registry import DatasetRegistry
+
+    copytree("config/contracts", tmp_path / "contracts")
+    path = tmp_path / "contracts" / SERIES / "v1.yaml"
+    doc = yaml.safe_load(path.read_text())
+    fields = yaml.safe_load((tmp_path / "contracts" / "fields.yaml").read_text())
+    doc["fields"] = {name: {"ref": name} for name in fields}
+    doc["business_key"] = ["instrument_id", "provider", "observation_date"]
+    path.write_text(yaml.safe_dump(doc))
+    contract = DatasetRegistry(tmp_path).get_dataset(SERIES, 1)
+    assert contract.fields["observation_time"].type == "time"
+    assert contract.fields["quality_flags"].type == "list[string]"
+    assert "quality_status" not in contract.fields
 
 
 def test_unknown_field_reference_is_rejected(tmp_path):

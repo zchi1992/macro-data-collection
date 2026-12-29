@@ -34,6 +34,47 @@ def wind_mapping() -> ImportMapping:
     )
 
 
+def test_only_explicit_source_publication_times_are_retained(tmp_path: Path) -> None:
+    from quant_data_client import QuantDataClient
+
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    path = tmp_path / "timestamp.csv"
+    path.write_text(
+        "Symbol,Date,Value,Unit,Published\n"
+        "EURUSD.FX,2026-07-01,1.2,USD_per_EUR,2026-07-01T08:30:00-04:00\n"
+        "EURUSD.FX,2026-07-02,1.2,USD_per_EUR,\n"
+    )
+    mapping = wind_mapping()
+    mapping.columns["provider_code"] = mapping.columns.pop("provider_symbol")
+    mapping.columns["release_at"] = "Published"
+    release = runner.ingest(
+        "series_observations", [FileInput(path, mapping)], DAY, NOW.date(), "times", NOW
+    )
+    frame = QuantDataClient(store, release_id=release.release_id).get_dataset("fx_reference_rates")
+    assert frame["release_at"].iloc[0] == datetime(2026, 7, 1, 12, 30, tzinfo=UTC)
+    assert frame["release_at"].isna().tolist() == [False, True]
+    assert frame["observation_date"].tolist() == [DAY, NOW.date()]
+    assert frame["observation_time"].isna().all()
+    manifest = release.outcomes["wind"].raw_manifests[0]
+    records, _ = replay_source(store, manifest, mapping=mapping)
+    assert records[0].release_at == frame["release_at"].iloc[0]
+
+
+@pytest.mark.parametrize("invalid", ["2026-07-01", "2026-07-01T08:30:00", "2026-07-03T00:00:00Z"])
+def test_unconfirmed_or_future_release_time_blocks_import(tmp_path: Path, invalid: str) -> None:
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    path = tmp_path / "invalid.csv"
+    path.write_text(
+        f"Symbol,Date,Value,Unit,Published\nEURUSD.FX,2026-07-01,1.2,USD_per_EUR,{invalid}\n"
+    )
+    mapping = wind_mapping()
+    mapping.columns["release_at"] = "Published"
+    with pytest.raises(IngestionFailed) as failure:
+        runner.ingest("series_observations", [FileInput(path, mapping)], DAY, DAY, "bad", NOW)
+    assert "release_at" in failure.value.outcomes["wind"].error_message
+
+
 def test_partial_import_records_failed_source(tmp_path: Path) -> None:
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(), fixture=True)

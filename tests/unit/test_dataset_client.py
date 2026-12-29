@@ -1,4 +1,5 @@
-from datetime import UTC, date, datetime
+import json
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 
@@ -65,8 +66,38 @@ def test_snapshot_visible_only_after_ingestion():
     assert before.columns.tolist() == after.columns.tolist()
     assert after.columns[-3:].tolist() == ["provider", "provider_priority", "vintage_rank"]
     assert after["provider_id"].tolist() == ["ecb"]
+    assert after["provider_symbol"].tolist() == ["EXR/D.USD.EUR.SP00.A"]
     assert after["provider"].tolist() == ["European Central Bank Data Portal"]
     assert after.attrs == {"dataset_id": SERIES, "release_id": "initial", "contract_version": 1}
+
+
+def test_domain_quality_flags_return_rule_ids_and_keep_legacy_details():
+    store = MemoryObjectStore()
+    flag = {
+        "rule_id": "cross_source_deviation",
+        "severity": "warning",
+        "message": "Different source values",
+        "context": {"other_provider": "wind"},
+    }
+    publish(
+        store,
+        "flagged",
+        [
+            observation(quality_status="warning", quality_flags=json.dumps([flag, flag])),
+            observation(observation_date=date(2026, 7, 2)),
+        ],
+    )
+    client = QuantDataClient(store, release_id="flagged")
+    frame = client.get_dataset("fx_reference_rates")
+    assert "quality_status" not in frame
+    assert frame["quality_flags"].tolist() == [["cross_source_deviation"], []]
+    fields = client.describe_dataset("fx_reference_rates")["fields"]
+    assert list(fields) == list(frame)
+    assert fields["quality_flags"]["type"] == "list[string]"
+    assert not fields["quality_flags"]["nullable"]
+    history = client.get_series_history(["FX_EURUSD"], DAY, DAY)
+    assert history["quality_status"].tolist() == ["warning"]
+    assert history["quality_flags_json"].tolist() == [[flag, flag]]
 
 
 def test_pinned_history_and_latest_preserve_versions_after_new_publication():
@@ -181,6 +212,36 @@ def test_provider_vintage_available_before_backfill_and_ranked_by_provider_date(
     assert client.get_latest_series()["value"].tolist() == [13]
 
 
+def test_vintage_date_does_not_invent_a_release_or_observation_time():
+    store = MemoryObjectStore()
+    publish(
+        store,
+        "daily",
+        [
+            observation(
+                instrument_id="RATE_US_SOFR",
+                provider_id="fred",
+                provider_symbol="SOFR",
+                unit="percent",
+                vintage_source="provider",
+                provider_vintage_date=INGESTED.date(),
+            )
+        ],
+    )
+    client = QuantDataClient(store)
+    rates = client.get_dataset("us_overnight_rates", start=DAY, end=DAY)
+    assert rates["observation_date"].tolist() == [DAY]
+    assert rates["observation_time"].isna().all()
+    assert rates["release_at"].isna().all()
+    assert not {"available_at", "vintage_source", "quality_status"} & set(rates)
+    assert client.get_dataset("us_overnight_rates", vintage=DAY).empty
+    fields = client.describe_dataset("us_overnight_rates")["fields"]
+    assert list(fields) == list(rates)
+    assert fields["observation_date"]["type"] == "date"
+    assert fields["observation_time"]["type"] == "time"
+    assert fields["observation_time"]["nullable"] and fields["release_at"]["nullable"]
+
+
 def test_market_history_retains_optional_prices_and_latest_filters_by_instrument():
     store = MemoryObjectStore()
     contract = load_contract("market_bars", 1)
@@ -213,6 +274,13 @@ def test_market_history_retains_optional_prices_and_latest_filters_by_instrument
     daily = client.get_dataset("daily_spot_bars", start=DAY, end=DAY)
     assert daily["close"].tolist() == [108]
     assert daily["provider"].tolist() == ["coinbase"]
+    assert daily["provider_code"].tolist() == ["BTC-USD"]
+    assert daily["observation_date"].tolist() == [DAY]
+    assert daily["observation_time"].tolist() == [time(0, 0)]
+    assert daily["release_at"].isna().all()
+    assert daily["quality_flags"].tolist() == [[]]
+    assert "quality_status" not in daily
+    assert "provider_symbol" not in daily
     assert "provider_id" not in daily
     assert list(client.describe_dataset("daily_spot_bars")["fields"]) == list(daily)
     assert history["adjusted_close"].isna().all()
@@ -384,6 +452,9 @@ def test_domain_views_keep_observation_grain_pinned_metadata_and_units():
     result = pinned.get_dataset(name)
     assert "provider_id" not in result
     assert result["provider"].tolist() == ["fred", "fred"]
+    assert result["provider_code"].tolist() == ["BAMLH0A0HYM2", "BAMLC0A0CM"]
+    assert "provider_symbol" not in result
+    assert description["fields"]["provider_code"]["type"] == "string"
     assert description["fields"]["provider"]["type"] == "string"
     assert list(description["fields"]) == list(result)
     assert list(pinned.get_dataset(name, vintage=DAY)) == list(result)

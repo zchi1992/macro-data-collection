@@ -19,7 +19,7 @@ from asset_data.storage.object_store import ObjectStore, S3ObjectStore
 from asset_data.storage.parquet import read_records
 from asset_data.validate.contracts import PUBLISHABLE
 from quant_data_client.compat import LEGACY_COLUMNS
-from quant_data_client.views import describe, matching_series
+from quant_data_client.views import describe, matching_series, project
 
 SERIES = "series_observations"
 MARKET = "market_bars"
@@ -61,7 +61,7 @@ class QuantDataClient:
         view = DOMAIN_VIEWS[dataset_id]
         release = self.catalog.resolve(view.source, self.release_id)
         registry = self.catalog.references(release)
-        projection = view.projection
+        columns = list(dict.fromkeys(key for key in view.projection.values() if key is not None))
         frame = self._query(
             release,
             matching_series(view, registry),
@@ -69,10 +69,10 @@ class QuantDataClient:
             end,
             "history",
             vintage,
-            list(projection),
+            columns,
             registry=registry,
         )
-        frame = frame.rename(columns=projection)
+        frame = project(frame, view)
         frame.attrs.update(dataset_id=dataset_id, source_dataset_id=release.dataset_id)
         return frame
 

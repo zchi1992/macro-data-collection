@@ -9,10 +9,16 @@ See the [dataset dictionary](datasets/index.md) for query-time projections.
 The schema below describes the legacy PostgreSQL source for migration.
 A release manifest identifies the exact file contract version and partition layout.
 
-Dataset views expose the provider code as `provider`. Both v1 Parquet formats
-retain the physical column `provider_id` and reference the shared `provider`
-definition. The legacy history methods retain `provider_id` for the code and
-`provider` for the display name.
+Dataset views expose `provider` and `provider_code` for the source and its
+instrument identifier. The v1 files and legacy history APIs keep `provider_id`
+and `provider_symbol`. The legacy API's `provider` column holds the display name.
+
+Physical v1 records retain `available_at` and `vintage_source` for historical
+selection, plus `quality_status` and detailed flags for validation and replay.
+Views expose only the warning rule IDs in `quality_flags`. For bars, the view
+derives `observation_date` and `observation_time` from the UTC interval start.
+Date-only series have no observation time. The optional `release_at` requires
+an explicit source timestamp.
 
 In `series_observations/v1` the logical key is instrument, provider and observation date.
 The Treasury mapping writes both `curve_id` and `tenor`; missing tenors have no row.

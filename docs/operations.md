@@ -97,8 +97,12 @@ After the conditional-write probe succeeds for the configured private staging
 bucket, set `ASSET_DATA_R2_STAGING_ACCEPTED=true` for the manual collector.
 Manual commands publish at that bucket's root. Keep licensed Wind exports and
 locally reviewed mapping files outside GitHub. The template in
-`config/import_mappings/wind.yaml` documents the expected fields. Its
-`authorized` and `admitted` flags default to false. Use a reviewed mapping
+`config/import_mappings/wind.yaml` documents the expected fields. Use
+`provider_code` for the source identifier. Existing mappings that use
+`provider_symbol` still work. Map the optional `release_at` column only when
+the export provides an actual publication timestamp with a UTC offset.
+Blank values stay null. The mapping's `authorized` and `admitted` flags
+default to false. Use a reviewed mapping
 that records both storage authorization and contract admission for the actual
 export, instruments and units.
 
@@ -125,6 +129,10 @@ Replay the archived inputs in capture-time order and compare pinned reads
 before selecting the corrected release.
 
 ### Investigate a capture without publishing
+
+Each new collection report lists per-source `quality_findings` with row identity,
+timestamps, rule IDs, severity, messages and context. Use these details to
+investigate warnings and quarantines. A rejected batch stays out of the release.
 
 From a run report, select one entry in the source's `raw_manifests` list.
 Use an object store opened at the same prefix as the collector. The following

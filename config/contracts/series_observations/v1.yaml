@@ -6,12 +6,12 @@ business_key: [instrument_id, provider_id, observation_date]
 fields:
   instrument_id: {ref: instrument_id}
   provider_id: {ref: provider}
-  provider_symbol: {ref: provider_symbol}
-  available_at: {ref: available_at}
+  provider_symbol: {ref: provider_code}
+  available_at: {type: timestamp, description: Earliest supported availability in UTC.}
   ingested_at: {ref: ingested_at}
-  vintage_source: {ref: vintage_source}
-  quality_status: {ref: quality_status}
-  quality_flags: {ref: quality_flags}
+  vintage_source: {type: string, description: Evidence for the availability timestamp.}
+  quality_status: {type: string, description: Outcome of the quality checks.}
+  quality_flags: {type: string, nullable: true, description: Serialized quality findings.}
   observation_date: {type: date}
   value: {type: decimal}
   unit: {type: string}

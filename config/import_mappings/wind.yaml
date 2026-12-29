@@ -8,8 +8,10 @@ contract_version: 1
 symbols:
   EURUSD.FX: FX_EURUSD
 columns:
-  provider_symbol: Symbol
+  provider_code: Symbol
   observation_date: Date
+  # Map only a provider-supplied publication timestamp with an explicit UTC offset.
+  # release_at: Published
   value: Value
   unit: Unit
 frequency: daily

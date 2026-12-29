@@ -11,7 +11,7 @@ from asset_data.settings import get_settings
 class FieldSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    type: Literal["string", "date", "timestamp", "decimal", "integer"]
+    type: Literal["string", "date", "time", "timestamp", "decimal", "integer", "list[string]"]
     nullable: bool = False
     description: str | None = None
 

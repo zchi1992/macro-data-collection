@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -23,7 +24,7 @@ from asset_data.settings import Settings
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
 from asset_data.storage.parquet import read_records, write_partitions
 from asset_data.storage.writes import write_immutable
-from asset_data.validate.batch import validate_batch
+from asset_data.validate.batch import BatchQualityError, quality_findings, validate_batch
 from asset_data.validate.checks import QualityEngine, load_quality_rules
 
 if TYPE_CHECKING:
@@ -179,6 +180,7 @@ class CollectionRunner:
         contract = self._contract(dataset_id, sources)
         pin_references(self.store, self.registry)
         rows: dict[str, list[dict[str, Any]]] = {}
+        rejected_findings: dict[str, list[Row]] = {}
         outcomes: dict[str, SourceAttempt] = {}
         for source in sources:
             provider = source.provider_id
@@ -243,6 +245,8 @@ class CollectionRunner:
                 )
             except Exception as error:
                 # The evidence is durable even when parsing, admission or validation fails.
+                if isinstance(error, BatchQualityError):
+                    rejected_findings[provider] = error.findings
                 message = str(error)
                 if self.settings.fred_api_key:
                     message = message.replace(self.settings.fred_api_key, "[redacted]")
@@ -282,17 +286,21 @@ class CollectionRunner:
             changed: dict[str, list[Row]] = {}
             repeated: list[Row] = []
             accepted, failures = window.review(rows, self.quality, self.registry)
-            for provider, message in failures.items():
+            findings = dict(rejected_findings)
+            for provider, error in failures.items():
+                if isinstance(error, BatchQualityError):
+                    findings[provider] = error.findings
                 reviewed[provider] = outcomes[provider].model_copy(
                     update={
                         "status": "failed",
-                        "error_class": "ValueError",
-                        "error_message": message,
+                        "error_class": type(error).__name__,
+                        "error_message": str(error),
                         "last_success_at": None,
                         "missing_ranges": [f"{start}/{end}"],
                     }
                 )
             for provider, (updates, duplicates) in accepted.items():
+                findings[provider] = quality_findings(chain(updates, duplicates))
                 changed[provider] = updates
                 repeated.extend(duplicates)
                 reviewed[provider] = outcomes[provider].model_copy(
@@ -304,7 +312,7 @@ class CollectionRunner:
             health.record_failures(reviewed)
             combined = health.merge(previous_outcomes, reviewed)
             # A historical attempt may predate the latest stream status.
-            report_key = self._save_report(run_id, dataset_id, reviewed)
+            report_key = self._save_report(run_id, dataset_id, reviewed, findings)
             if not changed:
                 raise IngestionFailed(dict(reviewed), report_key)
             receipts = [
@@ -348,10 +356,17 @@ class CollectionRunner:
         raise WriteConflict(f"Concurrent publication did not settle for {dataset_id}")
 
     def _save_report(
-        self, run_id: str, dataset_id: str, outcomes: Mapping[str, SourceOutcome]
+        self,
+        run_id: str,
+        dataset_id: str,
+        outcomes: Mapping[str, SourceOutcome],
+        findings: Mapping[str, list[Row]] | None = None,
     ) -> str:
         report_key = f"ops/runs/{run_id}/{dataset_id}/{uuid4().hex}.json"
         document = {source: result.model_dump(mode="json") for source, result in outcomes.items()}
+        if findings is not None:
+            for source, entry in document.items():
+                entry["quality_findings"] = findings.get(source, [])
         write_immutable(self.store, report_key, json.dumps(document, sort_keys=True).encode())
         self.last_report_key = report_key
         return report_key

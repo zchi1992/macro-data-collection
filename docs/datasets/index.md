@@ -22,11 +22,19 @@ The bar view uses `market_bars`. Each view inherits the release ID of its source
 See [source coverage](../source_matrix.md) for available feeds and
 [file contracts](../database_schema.md#versioned-file-contracts) for storage keys.
 
-All views identify the series or product with `instrument_id`. The `provider` column
-contains the source code (for example, `ny_fed`), and `provider_symbol` contains
-the corresponding upstream identifier (for example, `525` for SOFR).
-Inspect `quality_status` and
-`quality_flags` for warnings. A missing observation stays missing.
+## Shared fields
+
+All views identify the series or product with `instrument_id`. The `provider`
+column identifies the source, and `provider_code` is the identifier that source
+uses for the instrument. For example, SOFR is `525` at `ny_fed` and `SOFR` at `fred`.
+
+| Field | Meaning |
+|---|---|
+| `observation_date` | Date the value describes. Use this field to filter or group observations, including when publication time is unknown. |
+| `observation_time` | UTC time of day when the source supplies one. Date-only observations have a null time. Daily Coinbase candles use the start of the UTC interval. |
+| `release_at` | Actual provider publication timestamp in UTC, null when absent. A scheduled release, a vintage date and a capture time cannot establish this timestamp. |
+| `ingested_at` | UTC time the platform captured this version. |
+| `quality_flags` | List of distinct warning rule IDs, such as `["rate_range"]`. An empty list means no flags were recorded. The [run report](../operations.md#investigate-a-capture-without-publishing) retains the findings. |
 
 ## Reproduce a query
 
@@ -51,8 +59,8 @@ assert rates.equals(pinned.get_dataset(name, **window))
 
 Save the view name, query parameters, client version and the frame's
 `source_dataset_id`, `contract_version` and `release_id` attributes. Date bounds
-are inclusive. The vintage cutoff applies to `available_at` within that release.
-`vintage_source` distinguishes official vintages from platform snapshots.
-`ingested_at` records capture time. A snapshot with no official publication time
-first becomes knowable when captured. Omit `vintage` for the latest usable
-revision within the selected release.
+are inclusive. Omit `vintage` for the latest usable revision within the selected
+release. A historical cutoff also checks what was knowable by the end of that UTC
+day. For example, an ALFRED vintage date can establish daily availability while
+`release_at` stays null. A snapshot without a verified vintage becomes visible
+at its first capture.

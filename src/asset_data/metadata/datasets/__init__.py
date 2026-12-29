@@ -15,18 +15,23 @@ class DatasetView:
     country: str | None = None
 
     @property
-    def projection(self) -> dict[str, str]:
-        """Map v1 file columns to the names exposed by the dataset view."""
-        columns = {"instrument_id": "instrument_id", **{key: key for key in self.dimensions}}
+    def projection(self) -> dict[str, str | None]:
+        """Map public columns to v1 inputs. Missing source fields remain null."""
+        bars = self.source == "market_bars"
+        columns: dict[str, str | None] = {
+            "instrument_id": "instrument_id",
+            "observation_date": "session_date" if bars else "observation_date",
+            "observation_time": "bar_time_utc" if bars else None,
+            **{key: key for key in self.dimensions},
+        }
         if self.measure:
-            columns.update(value=self.measure, unit="unit")
+            columns[self.measure] = "value"
+            columns["unit"] = "unit"
         return {
             **columns,
-            "provider_id": "provider",
-            "provider_symbol": "provider_symbol",
-            "available_at": "available_at",
+            "provider": "provider_id",
+            "provider_code": "provider_symbol",
+            "release_at": None if bars else "release_at",
             "ingested_at": "ingested_at",
-            "vintage_source": "vintage_source",
-            "quality_status": "quality_status",
             "quality_flags": "quality_flags",
         }
