@@ -36,11 +36,17 @@ inspection of missing references, discrepancies and failed samples before cutove
 The export keeps every column of each registry, canonical, raw manifest and
 operations table in primary-key order as content-addressed JSON Lines chunks
 under `legacy/`. Decimal, UUID and date/time columns use their exact string
-representations. Each raw object's digest is checked against the decompressed
-archived bytes. Contract-validated Parquet includes historical canonical
-versions. Pinned release registries retain the restored provider selection
-priorities and receive contract annotations for matching admitted symbols.
-Rows without a compatible definition block reconciliation.
+representations. The exporter reads every chunk back and checks its bytes
+against the SQL snapshot. Each raw object's digest is checked against the
+decompressed archived bytes. The archive retains every original SQL identity,
+version number and quality status, including rejected records.
+
+Only `valid` and `warning` versions enter standard Parquet. A dataset with no
+eligible versions has an archive and reconciliation results but no release or
+latest pointer. Each release pins its v1 contract and a registry retaining the
+restored provider selection priorities. Matching admitted symbols receive
+contract annotations. Eligible rows without a compatible definition block
+reconciliation.
 
 The legacy FRED adapter sometimes set an official vintage from the
 `realtime_start` in an ordinary response. The migration checks the archived
@@ -51,16 +57,26 @@ the old `unknown` unit can be identified as index points from the symbol
 and request. The report counts this conversion and the SQL archive keeps the
 original label.
 
-The report lists table counts and chunk hashes, PostgreSQL and standard business-key
-and version counts, raw keys and digests, and dataset release IDs. Each dataset's
-`versions_by_key` comparison matches all source-specific version numbers, values,
-quality and current flags, including quarantined versions. Its `current`
-comparison checks the pinned reader's selected provider and version against
-the SQL read view for every logical key. Both checks report the full mismatch
-count and identify up to five example keys on failure. Separately, up to five
-instrument/date pairs per dataset are sampled, prioritizing multiple providers
-and revisions. Series checks compare current values, revision histories and
-point-in-time results around availability boundaries against the SQL read views.
+The report lists table counts, chunk hashes, raw keys and digests, and dataset
+release IDs. Each table's `verified_rows` counts rows in byte-matched chunks
+and must equal `count`. Dataset `business_keys` and `versions` cover all SQL
+history. Compare `eligible_business_keys` and `eligible_versions` with
+`staged_business_keys` and `staged_versions`, respectively.
+
+For every eligible version, `versions_by_key` checks the reader's version
+number, values, quality and current flag. Reader numbering omits excluded
+versions within each provider and business key. For example, if SQL version
+2 is quarantined, SQL versions 1 and 3 appear as reader versions 1 and 2.
+The `current` check compares the pinned reader's selected provider and version
+against the SQL read view for every logical key. If excluding a quarantined
+current version exposes an older value absent from the SQL view, staging
+stops. Both checks report the full mismatch count and identify up to five
+example keys on failure.
+
+The exporter also samples up to five instrument/date pairs per dataset,
+prioritizing multiple providers and revisions. Series checks compare current
+values, revision histories and point-in-time results around availability
+boundaries against the SQL read views.
 Compare the two expected/actual values in any failed sample. For full source
 lineage, join an archived canonical row's `raw_payload_id` to `raw.payloads`
 in the export, then locate the raw key using its source, dataset, UTC fetch date,
@@ -68,7 +84,9 @@ run ID and SHA-256. Successful reports are also stored at
 `ops/migrations/<snapshot_id>/report.json` inside the staging prefix.
 
 A rerun against the same backup and prefix verifies or reuses immutable objects.
-Use a fresh `staging/NAME` for a changed snapshot. The write mode can fill in
+Use a fresh `staging/NAME` for a changed snapshot or when upgrading from an
+earlier exporter. This revision pins contracts in immutable manifests and
+separates archive and eligible counts in reports. The write mode can fill in
 missing immutable objects after a failed attempt. Verify-only reads the staged
 bytes and release pointers without repairs. Preserve earlier successful
 rehearsals and the original dump/raw pair while investigating discrepancies.
@@ -94,13 +112,38 @@ uv run asset-data ingest wind /private/exports/authorized.csv \
 
 The Wind command also accepts Parquet. Both commands print the dataset ID,
 release ID and run report key. Replaying an identical successful input reuses
-its prior data release and records the new raw attempt and report.
+its prior data release and records the new raw attempt and report. A run report
+records each source's attempt in that run. Release outcomes track the most
+recent status per stream. A failed historical replay therefore leaves a newer
+successful status intact. Repeat receipts retain their run and report references
+in case a late correction turns a repeat into a separate version.
 
 If a late capture would duplicate an already published transition, the collector
 reports a conflict and leaves the current release usable. Reconstruct the
 affected history in staging from the verified release preceding both captures.
 Replay the archived inputs in capture-time order and compare pinned reads
 before selecting the corrected release.
+
+### Investigate a capture without publishing
+
+From a run report, select one entry in the source's `raw_manifests` list.
+Use an object store opened at the same prefix as the collector. The following
+calls read and verify existing objects without contacting the provider.
+
+```python
+from asset_data.pipeline.sources import replay_source
+from asset_data.release.archive import read_archive
+
+manifest, payload = read_archive(store, manifest_key)
+records, missing = replay_source(store, manifest_key)
+```
+
+The first call works for unexpected response formats and unsuccessful HTTP
+responses. The second runs the matching parser against a successful response
+using the archived source mappings. For Wind, pass the original authorized
+`ImportMapping` as `mapping=`. Older captures without a pinned mapping may
+require the original configuration. Replay only returns parsed records and
+gaps. A corrected release still goes through validation and publication.
 
 ## Owner cutover and rollback
 

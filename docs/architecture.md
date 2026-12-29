@@ -16,73 +16,108 @@ information as it was known at a historical point in time.
 
 ## Data Flow
 
+### Collection and publication
+
 ```mermaid
-sequenceDiagram
-    participant P as Provider
-    participant C as Collector
-    participant S as Storage
-    participant R as Reader
-    participant D as Downstream project
-    P->>C: Source data
-    C->>S: Archive original input and provenance
-    C->>C: Standardize, validate and identify revisions
-    C->>S: Publish a verified release
-    D->>R: Request latest or pinned release
-    R->>S: Resolve the release and read its records
-    S-->>R: Records and metadata
-    R-->>D: Query result and release ID
+flowchart TD
+    A[Pipeline plans a request] --> B[Resolve contract and pin source mappings]
+    B --> C[Provider fetches bytes or reads a file]
+    C --> D[Release archives bytes and provenance in object storage]
+    D --> E[Process parses and normalizes the archived input]
+    E --> F[Validate the source batch]
+    F -->|Accepted| G[Pipeline identifies revisions and gaps]
+    F -->|Rejected| H[Record failure and retain the capture]
+    G --> I[Release writes and verifies Parquet and manifest]
+    I --> J[Conditionally advance latest]
+    J --> K[Checkpoint the scheduled task]
+```
+
+Each response has its own capture time. A failed request can leave evidence
+without producing a release. A retry can recover a published task from the
+manifest if the checkpoint write failed.
+
+### Reading a release
+
+```mermaid
+flowchart TD
+    A[Downstream query] --> B[Client selects a view and its source dataset]
+    B --> C[Read catalog resolves latest or a supplied release ID]
+    C --> D[Read pinned schema, source metadata and matching Parquet files]
+    D --> E[Apply availability cutoff, revisions and source priority]
+    E --> F[Project domain columns and return the release ID]
 ```
 
 ## Code Map
 
 This is the target layout for the Quantitative Data Platform (QDP). During migration,
-look in `src/asset_data/` for the platform, `src/quant_data_client/` for the release
-reader and `src/asset_data_client/` for PostgreSQL compatibility.
+the platform lives in `src/asset_data/`, the release reader in `src/quant_data_client/`
+and the PostgreSQL compatibility client in `src/asset_data_client/`. The current
+collector still reads `config/quality_rules.yaml` (target name `config/check_rules.yaml`)
+and uses `config/instruments.yaml` for the existing feeds and their source mappings.
+The PostgreSQL `registry sync` command still imports those rows.
+
+The [dataset dictionary](datasets/index.md) describes the domain views in
+`metadata/datasets/`. They read the two existing v1 file formats. The dataset
+registry resolves the physical contracts in `config/contracts/` and expands
+shared definitions from `fields.yaml`. A release pins both its resolved contract
+and the source references used for that collection. The legacy object path
+`catalog/registry/` stores those references.
 
 ```text
 .
-├── .github/workflows/         Automated checks and collection triggers
+├── .github/workflows/         CI, collection triggers and pull request automation
 ├── config/
-│   ├── datasets/              Dataset metadata, contracts and source mappings by domain
-│   ├── fields/                Shared field types, descriptions and constraints
-│   ├── providers/             Source identities, access methods and usage terms
-│   ├── quality/               Reusable checks and thresholds
-│   └── schedules/             Collection windows, retries and catch-up policies
+│   ├── contracts/            Versioned file contracts and reusable field definitions
+│   ├── providers.yaml         Enabled providers and upstream request settings
+│   ├── schedules.yaml         Collection windows, retries and catch-up policies
+│   ├── check_rules.yaml       Adjustable quality checks, thresholds and actions
+│   └── mappings/              Rules for mapping source fields and identifiers to datasets
 ├── docs/                      Architecture and operating guides
+│   └── datasets/              Consumer-facing data dictionary and query examples
 ├── scripts/                   Migration and operational tools
 ├── src/
-│   ├── qdp/                   Platform and collector
-│   │   ├── metadata/          Dataset registry and schema resolution
-│   │   ├── providers/         Provider-specific requests and response parsing
-│   │   ├── calendars/         Session and release date calculations
-│   │   ├── ingestion/         Raw archives, revision detection and source freshness
-│   │   ├── transform/         Identifier, unit and time normalization
-│   │   ├── quality/           Contract validation and data quality checks
-│   │   ├── publication/       Snapshot assembly, verification and rollback
-│   │   ├── catalog/           Release manifests and current version pointers
-│   │   ├── storage/           Object access and Parquet I/O
-│   │   ├── orchestration/     Job planning, checkpoints and recovery
+│   ├── qdp/
+│   │   ├── metadata/          Metadata models and shared field definitions
+│   │   │   ├── datasets/      Versioned dataset definitions grouped by domain
+│   │   │   ├── registry.py    Dataset discovery and contract lookup by dataset ID and version
+│   │   │   ├── references.py  Provider mappings and source reference models
+│   │   │   └── manifests.py   Raw archive and release manifest models
+│   │   ├── providers/         Upstream requests and raw file access
+│   │   ├── process/           Dataset normalization and derived calculations
+│   │   │   └── parsers/       Source-specific payload parsing
+│   │   ├── validate/          Contract enforcement and reusable data checks
+│   │   ├── pipeline/          Scheduling, task execution, revisions and recovery
+│   │   ├── release/           Raw archives, publication, catalog and rollback
+│   │   ├── storage/           Object access, conditional writes and Parquet I/O
+│   │   ├── utils/             Shared utilities including calendar calculations
 │   │   ├── cli/               Operator commands
-│   │   └── settings.py        Runtime configuration
+│   │   ├── settings.py        Runtime configuration loading and validation
+│   │   └── observability.py   Logging and diagnostics
 │   └── qdp_client/            Read-only dataset discovery and queries
+│       └── views/             Query-time projections, joins and reshaping
 └── tests/                     Source samples, module tests and dataset validation
 ```
 
-| Boundary | How the modules work together |
-|---|---|
-| Definition | Each dataset declares its own contract and source mapping. Metadata resolves shared fields into the schema used for validation, storage and discovery. |
-| Scheduling | Orchestration uses calendar lookups and scheduling policies to decide when to run ingestion. Downstream projects can also query calendar datasets. |
-| Collection | Ingestion archives provider responses before parsing, then coordinates transformation and quality checks. Provider-specific formats stay inside providers. |
-| Publication | The publisher writes and verifies snapshot files through storage. The catalog makes a release visible by atomically updating its pointer. |
-| Consumption | The client resolves releases through the catalog and reads their data and metadata without running the collector. Downstream projects own analytical models and signals. |
-
-### Source-backed dataset admission
-
-Check a representative sample against the contract's business key, units and time semantics.
-Review any mismatch before approving a mapping. Verify the mapping with a source sample test.
-
 ## Architecture Invariants
 
+- **Dataset grain.** Start with the economic question consumers need to answer.
+  Following Kimball, state what one row represents before choosing dimensions
+  and measures. Follow Tidy Data principles by giving each type of observational
+  unit its own table, each observation a row and each variable a column.
+- **Dataset boundaries.** Similar source layouts alone never justify combining
+  datasets. Use views or derived datasets for consumer-specific splits, joins
+  and reshaping while preserving the grain of the underlying datasets.
+- **Registry scope.** The registry tracks dataset definitions and contract versions.
+  Each domain maintains instrument data in its own reference datasets, such as
+  equity universe membership and bond terms. New listings and bond issues enter
+  these datasets as records without a separate registry entry.
+- **Dataset discovery.** Each data dictionary must tell consumers which table or
+  API to query, what the fields mean, which units apply and when observations
+  take effect and become available. Use AKShare, Tushare and FRED as examples.
+- **Raw data preservation.** Archive each received payload and its provenance
+  before parsing or transformation, even when the payload violates the expected
+  schema. Stop processing that input if archiving fails. Keep unexpected formats
+  available for investigation and reprocessing.
 - **Provenance.** Published records must be traceable to their inputs. Keep credentials
   out of logs and archived request metadata.
 - **Quality.** Exclude failed or quarantined batches from published data. Preserve each

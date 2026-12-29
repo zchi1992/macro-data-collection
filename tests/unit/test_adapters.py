@@ -61,6 +61,21 @@ def test_treasury_xml_is_normalized() -> None:
     assert str(batch.records[0].value) == "4.25"
 
 
+def test_legacy_treasury_collector_keeps_cross_year_batches() -> None:
+    from asset_data.adapters.base import request_windows
+
+    first, last = date(2025, 12, 31), date(2026, 7, 1)
+    assert list(request_windows("us_treasury", first, last)) == [(first, last)]
+    mapping, instrument = _mapping("RATE_US_TSY_10Y", "us_treasury")
+    content = (FIXTURES / "treasury_yield_curve.xml").read_bytes()
+    batch = TreasuryAdapter(client=StubHttpClient(content, "application/xml")).fetch_history(
+        mapping, instrument, first, last
+    )
+    assert batch.raw.request_params["years"] == [2025, 2026]
+    assert batch.raw.content == content + b"\n" + content
+    assert [record.observation_date for record in batch.records] == [last]
+
+
 def test_ny_fed_filters_sofr() -> None:
     content = (FIXTURES / "ny_fed_rates.json").read_bytes()
     mapping, instrument = _mapping("RATE_US_SOFR", "ny_fed")
@@ -99,3 +114,25 @@ def test_parser_error_retains_raw_response() -> None:
         adapter.fetch_history(mapping, instrument, date(2026, 7, 1), date(2026, 7, 2))
     assert caught.value.raw_response is not None
     assert caught.value.raw_response.content == b'{"changed": true}'
+
+
+def test_fred_does_not_echo_request_credentials_in_http_errors(caplog) -> None:
+    from asset_data.adapters.base import AdapterError
+    from asset_data.adapters.http import ResilientHttpClient
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, text=f"Invalid request: {request.url}")
+
+    mapping, instrument = _mapping("RATE_US_SOFR", "fred")
+    caplog.set_level("INFO", logger="httpx")
+    client = ResilientHttpClient(transport=httpx.MockTransport(respond), attempts=1)
+    try:
+        with pytest.raises(AdapterError) as caught:
+            FredAdapter("example", client=client).fetch_history(
+                mapping, instrument, date(2026, 6, 1), date(2026, 7, 31)
+            )
+        assert "example" not in str(caught.value)
+        assert "api_key" not in str(caught.value)
+        assert "api_key" not in caplog.text
+    finally:
+        client.close()

@@ -4,14 +4,14 @@ family: Interval market data
 grain: One registered spot product at one venue during a closed UTC daily interval.
 business_key: [instrument_id, provider_id, venue, interval, bar_time_utc]
 fields:
-  instrument_id: {type: string}
-  provider_id: {type: string}
-  provider_symbol: {type: string}
-  available_at: {type: timestamp}
-  ingested_at: {type: timestamp}
-  vintage_source: {type: string}
-  quality_status: {type: string}
-  quality_flags: {type: string, nullable: true}
+  instrument_id: {ref: instrument_id}
+  provider_id: {ref: provider_id}
+  provider_symbol: {ref: provider_symbol}
+  available_at: {ref: available_at}
+  ingested_at: {ref: ingested_at}
+  vintage_source: {ref: vintage_source}
+  quality_status: {ref: quality_status}
+  quality_flags: {ref: quality_flags}
   session_date: {type: date}
   bar_time_utc: {type: timestamp}
   venue: {type: string}

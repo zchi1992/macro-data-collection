@@ -8,17 +8,21 @@ from typing import Any, Literal
 
 import pandas as pd
 
-from asset_data.contracts import DatasetContract, default_config_root, fact_hash, load_contract
-from asset_data.registry import Registry, load_registry
+from asset_data.metadata.facts import fact_hash
+from asset_data.metadata.manifests import DatasetRelease, SourceOutcome
+from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.references import SourceReferences
+from asset_data.metadata.registry import DOMAIN_VIEWS
+from asset_data.release.catalog import ReleaseReader
 from asset_data.settings import Settings
-from asset_data.storage.catalog import DatasetRelease, ReleaseCatalog, SourceOutcome
 from asset_data.storage.object_store import ObjectStore, S3ObjectStore
 from asset_data.storage.parquet import read_records
-from asset_data.storage.schema import instruments, market_bars, series_observations
+from asset_data.validate.contracts import PUBLISHABLE
+from quant_data_client.compat import LEGACY_COLUMNS
+from quant_data_client.views import describe, matching_series
 
 SERIES = "series_observations"
 MARKET = "market_bars"
-_UNUSABLE = {"quarantined", "missing", "unavailable"}
 type Row = dict[str, Any]
 type View = Literal["history", "latest", "revisions"]
 
@@ -28,12 +32,49 @@ class QuantDataClient:
 
     def __init__(self, store: ObjectStore, *, release_id: str | None = None) -> None:
         self.store = store
-        self.catalog = ReleaseCatalog(store)
+        self.catalog = ReleaseReader(store)
         self.release_id = release_id
 
     @classmethod
     def from_settings(cls, settings: Settings, *, release_id: str | None = None) -> QuantDataClient:
         return cls(S3ObjectStore.from_settings(settings), release_id=release_id)
+
+    def list_datasets(self) -> list[str]:
+        """List available domain views for the selected release or current heads."""
+        published = {release.dataset_id for release in self._releases()}
+        return sorted(name for name, view in DOMAIN_VIEWS.items() if view.source in published)
+
+    def describe_dataset(self, dataset_id: str) -> dict[str, Any]:
+        view = DOMAIN_VIEWS[dataset_id]
+        release = self.catalog.resolve(view.source, self.release_id)
+        return describe(dataset_id, view, release, self.catalog.contract(release))
+
+    def get_dataset(
+        self,
+        dataset_id: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        vintage: date | None = None,
+    ) -> pd.DataFrame:
+        """Read one domain view from a single pinned release, optionally as of a UTC day."""
+        view = DOMAIN_VIEWS[dataset_id]
+        release = self.catalog.resolve(view.source, self.release_id)
+        registry = self.catalog.references(release)
+        frame = self._query(
+            release,
+            matching_series(view, registry),
+            start,
+            end,
+            "history",
+            vintage,
+            view.columns,
+            registry=registry,
+        )
+        if view.measure:
+            frame = frame.rename(columns={"value": view.measure})
+        frame.attrs.update(dataset_id=dataset_id, source_dataset_id=release.dataset_id)
+        return frame
 
     def get_series_history(
         self,
@@ -66,11 +107,12 @@ class QuantDataClient:
         instrument_ids: Sequence[str],
         start: date,
         end: date,
+        vintage: date | None = None,
         *,
         columns: Sequence[str] | None = None,
     ) -> pd.DataFrame:
         release = self.catalog.resolve(MARKET, self.release_id)
-        return self._query(release, instrument_ids, start, end, "history", None, columns)
+        return self._query(release, instrument_ids, start, end, "history", vintage, columns)
 
     def get_latest_market(
         self, instrument_ids: Sequence[str] | None = None, *, columns: Sequence[str] | None = None
@@ -78,10 +120,10 @@ class QuantDataClient:
         release = self.catalog.resolve(MARKET, self.release_id)
         return self._query(release, instrument_ids, None, None, "latest", None, columns)
 
-    def _registry(self, release: DatasetRelease | None) -> Registry:
-        if release and release.registry_key:
-            return Registry.model_validate_json(self.store.get(release.registry_key).body)
-        return load_registry(default_config_root())
+    def _registry(self, release: DatasetRelease | None) -> SourceReferences:
+        if release is None:
+            return SourceReferences(providers=[], instruments=[], mappings=[])
+        return self.catalog.references(release)
 
     def _releases(self) -> list[DatasetRelease]:
         releases: list[DatasetRelease] = []
@@ -124,12 +166,14 @@ class QuantDataClient:
                 )
             rows.append(row)
         columns = [
-            *instruments.c.keys(),
+            *LEGACY_COLUMNS["instruments"],
             "default_provider_id",
             "default_provider_symbol",
             "default_dataset",
         ]
-        return pd.DataFrame(rows, columns=columns)
+        frame = pd.DataFrame(rows, columns=columns)
+        frame.attrs["releases"] = {r.dataset_id: r.release_id for r in releases}
+        return frame
 
     def get_freshness(self, instrument_ids: Sequence[str] | None = None) -> pd.DataFrame:
         releases = self._releases()
@@ -150,9 +194,7 @@ class QuantDataClient:
         }
         for release in releases:
             source_registry = self._registry(release)
-            date_field = load_contract(
-                release.dataset_id, release.contract_version
-            ).partition.date_field
+            date_field = self.catalog.contract(release).partition.date_field
             history = self._query(
                 release,
                 list(results),
@@ -193,12 +235,13 @@ class QuantDataClient:
                         not report.get("instrument_id") and (identifier, source) in pairs
                     ):
                         item["source_outcomes"][source] = report
+        as_of = releases[0].created_at if self.release_id else datetime.now(UTC)
         for identifier, item in results.items():
             config = registry.instrument(identifier)
             if config.availability_status == "unavailable":
                 item["freshness_status"] = "unavailable"
             elif item["latest_observation_date"] is not None:
-                days = (datetime.now(UTC).date() - item["latest_observation_date"]).days
+                days = (as_of.astimezone(UTC).date() - item["latest_observation_date"]).days
                 threshold = config.metadata_json.get(
                     "freshness_max_calendar_days", 2 if config.asset_class == "crypto" else 5
                 )
@@ -212,7 +255,9 @@ class QuantDataClient:
             "freshness_status",
             "source_outcomes",
         ]
-        return pd.DataFrame([results[key] for key in sorted(results)], columns=columns)
+        frame = pd.DataFrame([results[key] for key in sorted(results)], columns=columns)
+        frame.attrs["releases"] = {r.dataset_id: r.release_id for r in releases}
+        return frame
 
     def _query(
         self,
@@ -224,12 +269,11 @@ class QuantDataClient:
         vintage: date | None,
         columns: Sequence[str] | None,
         *,
-        registry: Registry | None = None,
+        registry: SourceReferences | None = None,
     ) -> pd.DataFrame:
-        contract = load_contract(release.dataset_id, release.contract_version)
+        contract = self.catalog.contract(release)
         date_field = contract.partition.date_field
-        table = series_observations if release.dataset_id == SERIES else market_bars
-        output = [*table.c.keys(), "provider", "provider_priority"]
+        output = [*LEGACY_COLUMNS[release.dataset_id], "provider", "provider_priority"]
         if view != "revisions":
             output.append("vintage_rank" if vintage else "source_rank")
         if view == "latest":
@@ -265,7 +309,8 @@ class QuantDataClient:
             for row in read_records(self.store, file, columns=projected):
                 day = row[date_field]
                 if (
-                    (ids is not None and row["instrument_id"] not in ids)
+                    row["quality_status"] not in PUBLISHABLE
+                    or (ids is not None and row["instrument_id"] not in ids)
                     or (start and day < start)
                     or (end and day > end)
                 ):
@@ -279,8 +324,6 @@ class QuantDataClient:
         for versions in groups.values():
             candidates: list[Row] = []
             for row in _versions(versions, contract, output, cutoff):
-                if row["quality_status"] in _UNUSABLE:
-                    continue
                 row["provider"] = providers.get(row["provider_id"], row["provider_id"])
                 row["provider_priority"] = _priority(registry, row, date_field)
                 candidates.append(row)
@@ -319,11 +362,7 @@ def _versions(
             known_at = max(known_at, row["ingested_at"])
         if official:
             seen_vintages.add(official)
-        if cutoff and (
-            known_at > cutoff
-            or (official and official > cutoff.date())
-            or row["quality_status"] in _UNUSABLE
-        ):
+        if cutoff and (known_at > cutoff or (official and official > cutoff.date())):
             continue
         if "record_hash" in output:
             row["record_hash"] = fact_hash(contract, row)
@@ -345,7 +384,7 @@ def _versions(
     return sorted(visible, key=lambda r: (r["available_at"], r["ingested_at"]))
 
 
-def _priority(registry: Registry, row: Row, date_field: str) -> int:
+def _priority(registry: SourceReferences, row: Row, date_field: str) -> int:
     day = row[date_field]
     return min(
         (

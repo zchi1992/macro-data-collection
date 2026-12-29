@@ -229,3 +229,16 @@ def test_recovery_fails_if_old_file_content_changed():
     with pytest.raises(DigestMismatch):
         catalog.recover(dataset, "old", expected_release_id="new")
     assert catalog.resolve(dataset) == latest
+
+
+@pytest.mark.parametrize("status", ["quarantined", "missing", "unavailable", "stale"])
+def test_direct_publication_rejects_unusable_records(status):
+    store = MemoryObjectStore()
+    contract = load_contract("market_bars", 1)
+    row = dict(make_bar(date(2026, 1, 1)), quality_status=status)
+    files = write_partitions(store, contract, [row])
+    candidate = DatasetRelease(dataset_id="market_bars", release_id="invalid", files=files)
+    with pytest.raises(ValueError, match="quality"):
+        ReleaseCatalog(store).publish("market_bars", candidate)
+    with pytest.raises(FileNotFoundError):
+        ReleaseCatalog(store).resolve("market_bars")

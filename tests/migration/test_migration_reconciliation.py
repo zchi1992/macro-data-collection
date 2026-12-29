@@ -3,6 +3,35 @@ import pytest
 pytestmark = pytest.mark.integration
 
 
+@pytest.mark.parametrize("legacy_snapshot", ["warning_current"], indirect=True)
+def test_quality_filter_keeps_point_in_time_disagreements_blocking(
+    migration, legacy_snapshot, staging
+):
+    engine, root, _ = legacy_snapshot
+    _, _, store = staging
+    report = migration.migrate(engine, root, store)
+    assert report.exit_code != 0
+    failed = [sample for sample in report.samples if not sample["match"]]
+    assert [sample["kind"] for sample in failed] == ["point_in_time"]
+    assert failed[0]["expected"][0]["quality_status"] == "valid"
+    assert failed[0]["actual"][0]["quality_status"] == "warning"
+    with pytest.raises(FileNotFoundError):
+        store.get("catalog/series_observations/latest.json")
+
+
+@pytest.mark.parametrize("legacy_snapshot", ["quarantined_current"], indirect=True)
+def test_resurrecting_an_older_value_blocks_staging(migration, legacy_snapshot, staging):
+    engine, root, _ = legacy_snapshot
+    _, _, store = staging
+    report = migration.migrate(engine, root, store)
+    assert report.exit_code != 0
+    stats = report.datasets["series_observations"]
+    assert stats["staged_versions"] == 1
+    assert stats["current"] == {"sql_rows": 0, "staged_rows": 1, "mismatches": 1}
+    with pytest.raises(FileNotFoundError):
+        store.get("catalog/series_observations/latest.json")
+
+
 @pytest.mark.parametrize("legacy_snapshot", ["sixth_key_out_of_order"], indirect=True)
 def test_unsampled_current_and_revision_drift_blocks_staging(migration, legacy_snapshot, staging):
     engine, root, _ = legacy_snapshot

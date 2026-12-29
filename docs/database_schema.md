@@ -3,7 +3,10 @@
 ## Versioned file contracts
 
 The field and nullability definitions for published datasets are maintained once under
-`config/contracts/`. The schema below describes the legacy PostgreSQL source for migration.
+`config/contracts/`. A field can reference a shared definition in `fields.yaml`.
+New release manifests embed the resolved fields and pin the source mappings.
+See the [dataset dictionary](datasets/index.md) for query-time projections.
+The schema below describes the legacy PostgreSQL source for migration.
 A release manifest identifies the exact file contract version and partition layout.
 
 In `series_observations/v1` the logical key is instrument, provider and observation date.

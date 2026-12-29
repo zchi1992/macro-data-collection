@@ -2,6 +2,9 @@
 
 ## Read a private dataset release
 
+Start with the [dataset dictionary](datasets/index.md) for named views, units
+and examples. The example below uses the compatible series history API.
+
 Use a bucket-scoped read-only R2 token with the four `ASSET_DATA_R2_*` settings
 from `.env.example`. The Python reader downloads the selected manifest and the
 Parquet files whose date bounds overlap the request. Save the dataset ID and
@@ -11,13 +14,13 @@ release ID with the research result so subsequent reads use the same files.
 from datetime import date
 
 from asset_data.settings import Settings
-from asset_data.storage.catalog import ReleaseCatalog
+from asset_data.release.catalog import ReleaseReader
 from asset_data.storage.object_store import S3ObjectStore
 from quant_data_client import QuantDataClient
 
 # For a rehearsal, use the exact prefix supplied to the migration command.
 store = S3ObjectStore.from_settings(Settings(), prefix="staging/rehearsal-01")
-release = ReleaseCatalog(store).resolve("series_observations")
+release = ReleaseReader(store).resolve("series_observations")
 client = QuantDataClient(store, release_id=release.release_id)
 frame = client.get_series_history(
     ["CREDIT_US_IG_OAS"], date(2026, 6, 1), date(2026, 6, 30),
@@ -32,9 +35,14 @@ to follow latest, or supply `release_id=` to repeat a particular release.
 Look up `market_bars` separately for market history. A vintage date asks what
 was knowable by the end of that UTC day within the pinned dataset. Official
 vintages carry their source date and availability time. Platform snapshots
-first become visible at ingestion. Current reads use the registry's provider
-priority and expose provider and quality columns. A missing value or empty
-period stays missing.
+first become visible at ingestion. Reads use the release's source priorities and expose provider and quality columns. A missing value or empty
+period stays missing. A pinned client's `get_freshness()` evaluates age at release
+creation. A client following latest evaluates age at query time.
+
+Original v1 collector and migration releases use their versioned YAML contract
+when the manifest predates embedded schemas. A hand-built manifest without a
+source snapshot cannot reproduce source selection. Rebuild it from the original
+mappings under a new release ID before use.
 
 The DataFrame keeps the legacy column order. PostgreSQL-only identifiers
 such as `series_observation_id`, `market_bar_id` and `raw_payload_id` can

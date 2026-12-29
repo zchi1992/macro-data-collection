@@ -17,15 +17,24 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from sqlalchemy import Connection, Engine, Numeric, Table, Text, create_engine, func, select, text
-
-from asset_data.contracts import (
-    default_config_root,
-    load_contract,
-    standardize_record,
-    validate_record,
+from sqlalchemy import (
+    Connection,
+    Engine,
+    Numeric,
+    Table,
+    Text,
+    bindparam,
+    create_engine,
+    func,
+    select,
+    text,
 )
+
 from asset_data.domain import MarketBar, SeriesObservation
+from asset_data.metadata.manifests import DatasetRelease
+from asset_data.metadata.models import default_config_root
+from asset_data.metadata.registry import load_contract
+from asset_data.process.normalize import standardize_record
 from asset_data.registry.loader import (
     InstrumentConfig,
     ProviderConfig,
@@ -33,9 +42,9 @@ from asset_data.registry.loader import (
     Registry,
     load_registry,
 )
+from asset_data.release.catalog import ReleaseCatalog
 from asset_data.settings import Settings
 from asset_data.storage import schema
-from asset_data.storage.catalog import DatasetRelease, ReleaseCatalog
 from asset_data.storage.object_store import (
     DigestMismatch,
     MemoryObjectStore,
@@ -46,6 +55,7 @@ from asset_data.storage.object_store import (
 )
 from asset_data.storage.parquet import read_records, write_partitions
 from asset_data.storage.writes import write_immutable
+from asset_data.validate.contracts import PUBLISHABLE, validate_record
 from quant_data_client import QuantDataClient
 from quant_data_client.client import _versions
 
@@ -167,18 +177,25 @@ def _archive_tables(
         )
         result = connection.execution_options(yield_per=CHUNK_SIZE).execute(stmt).scalars()
         objects = []
-        count = 0
+        count = verified = 0
         for batch in result.partitions(CHUNK_SIZE):
             body = ("\n".join(batch) + "\n").encode()
             digest = sha256(body).hexdigest()
             key = f"legacy/{table.fullname}/{digest}.jsonl"
-            if store is not None:
-                _transfer(store, key, body, report, verify_only)
+            # Compare the complete SQL representation, including primary keys,
+            # version numbers and flags, even for rows excluded from Parquet.
+            target = MemoryObjectStore() if store is None else store
+            if _transfer(target, key, body, report, verify_only):
+                verified += len(batch)
             objects.append({"key": key, "sha256": digest, "rows": len(batch)})
             count += len(batch)
         if count != connection.scalar(select(func.count()).select_from(table)):
             report.discrepancies.append(f"Table row count differs: {table.fullname}")
-        report.tables[table.fullname] = {"count": count, "objects": objects}
+        report.tables[table.fullname] = {
+            "count": count,
+            "objects": objects,
+            "verified_rows": verified,
+        }
 
 
 def _archive_raw(
@@ -261,10 +278,19 @@ def _alfred_request(params: Mapping, symbol: str, vintage: date | None) -> bool:
 def _standard_files(connection, table, registry, refs, store, report, verify_only):
     contract = load_contract(table.name, 1)
     keys = [table.c[name] for name in BUSINESS_KEYS[table.name]]
-    unique_keys = select(*keys).distinct().subquery()
+    unique_keys = select(*keys).distinct()
+    eligible = table.c.quality_status.in_(PUBLISHABLE)
     report.datasets[table.name] = {
-        "business_keys": connection.scalar(select(func.count()).select_from(unique_keys)),
+        "business_keys": connection.scalar(
+            select(func.count()).select_from(unique_keys.subquery())
+        ),
         "versions": report.tables[table.fullname]["count"],
+        "eligible_business_keys": connection.scalar(
+            select(func.count()).select_from(unique_keys.where(eligible).subquery())
+        ),
+        "eligible_versions": connection.scalar(
+            select(func.count()).select_from(table).where(eligible)
+        ),
     }
     stmt = select(table).order_by(*keys, table.c.version_no)
     result = connection.execution_options(yield_per=CHUNK_SIZE).execute(stmt).mappings()
@@ -283,6 +309,8 @@ def _standard_files(connection, table, registry, refs, store, report, verify_onl
                 report.discrepancies.append(
                     f"Raw source mismatch for payload {row['raw_payload_id']}"
                 )
+                continue
+            if row["quality_status"] not in PUBLISHABLE:
                 continue
             runs.add(payload["run_id"])
             source = dict(row) | {"quality_flags": row["quality_flags_json"]}
@@ -330,11 +358,36 @@ def _standard_files(connection, table, registry, refs, store, report, verify_onl
     stats = report.datasets[table.name]
     stats["staged_versions"] = sum(part.row_count for part in files)
     stats["staged_business_keys"] = len(staged_keys)
-    if stats["staged_versions"] != stats["versions"]:
+    if stats["staged_versions"] != stats["eligible_versions"]:
         report.discrepancies.append(f"Standard version count differs: {table.name}")
-    if stats["staged_business_keys"] != stats["business_keys"]:
+    if stats["staged_business_keys"] != stats["eligible_business_keys"]:
         report.discrepancies.append(f"Standard business-key count differs: {table.name}")
     return files, sorted(runs)
+
+
+def _reader_query(
+    table: Table, relation: str, columns: list[str], *, scope: str = "", suffix: str = ""
+):
+    # Legacy views retain the original SQL version numbers. Subtract only
+    # excluded predecessors, so an unexpected gap or order change still fails.
+    # Rank before selecting a current source or applying a vintage cutoff.
+    primary_key = next(iter(table.primary_key)).name
+    keys = ", ".join(BUSINESS_KEYS[table.name])
+    projection = ", ".join(
+        "src.version_no - ranks.excluded AS version_no" if name == "version_no" else f"src.{name}"
+        for name in columns
+    )
+    return text(f"""
+        SELECT {projection}
+        FROM {relation} src
+        JOIN (
+            SELECT {primary_key},
+                count(*) FILTER (WHERE quality_status NOT IN :statuses)
+                    OVER (PARTITION BY {keys} ORDER BY version_no) AS excluded
+            FROM {table.fullname} {scope}
+        ) ranks USING ({primary_key})
+        WHERE src.quality_status IN :statuses {suffix}
+    """).bindparams(bindparam("statuses", sorted(PUBLISHABLE), expanding=True))
 
 
 def _sample_queries(
@@ -346,6 +399,7 @@ def _sample_queries(
     value_name = "value" if series else "close"
     sample = (
         select(table.c.instrument_id, table.c[day_name])
+        .where(table.c.quality_status.in_(PUBLISHABLE))
         .group_by(table.c.instrument_id, table.c[day_name])
         .order_by(
             func.count(func.distinct(table.c.provider_id)).desc(),
@@ -359,8 +413,9 @@ def _sample_queries(
         params = {"instrument": instrument, "day": day}
         condition = f"WHERE instrument_id = :instrument AND {day_name} = :day"
         current_view = "v_series_history" if series else "v_market_daily"
+        columns = ["provider_id", value_name, "quality_status", "version_no"]
         expected = connection.execute(
-            text(f"SELECT * FROM read_api.{current_view} {condition}"), params
+            _reader_query(table, f"read_api.{current_view}", columns, scope=condition), params
         ).mappings()
 
         def compare(
@@ -402,13 +457,13 @@ def _sample_queries(
         compare("current", expected, history([instrument], day, day))
         if not series:
             continue
-        revisions = (
-            connection.execute(
-                text(f"SELECT * FROM read_api.v_series_versions {condition}"), params
-            )
-            .mappings()
-            .all()
+        revision_query = _reader_query(
+            table,
+            "read_api.v_series_versions",
+            [*columns, "available_at", "provider_vintage_date", "vintage_source", "valid_from"],
+            scope=condition,
         )
+        revisions = connection.execute(revision_query, params).mappings().all()
         compare("revisions", revisions, client.get_series_revisions(instrument, day))
         boundaries = sorted(
             {
@@ -423,17 +478,23 @@ def _sample_queries(
         )
         if boundaries:
             cutoffs = {boundaries[0] - timedelta(days=1), boundaries[0], boundaries[-1]}
-            for cutoff in sorted(cutoffs):
-                eligible = connection.execute(
-                    text(f"""
-                    SELECT * FROM read_api.v_series_versions {condition}
+            as_of_query = _reader_query(
+                table,
+                "read_api.v_series_versions",
+                columns,
+                scope=condition,
+                suffix="""
                     AND available_at <= :cutoff AND (
                         (vintage_source = 'provider' AND provider_vintage_date <= :vintage)
                         OR (vintage_source <> 'provider' AND valid_from <= :cutoff))
                     ORDER BY provider_priority, CASE quality_status WHEN 'valid' THEN 0
                         WHEN 'warning' THEN 1 ELSE 2 END,
                         provider_vintage_date DESC NULLS LAST, valid_from DESC LIMIT 1
-                """),
+                """,
+            )
+            for cutoff in sorted(cutoffs):
+                eligible = connection.execute(
+                    as_of_query,
                     params | {"cutoff": datetime.combine(cutoff, time.max, UTC), "vintage": cutoff},
                 ).mappings()
                 compare(
@@ -455,10 +516,9 @@ def _compare_all_rows(connection, table, report, check, relation, keys, fields, 
         staged_count += 1
     sql_count = mismatches = 0
     examples = []
-    columns = ", ".join([*keys, *fields])
-    query = text(f"SELECT {columns} FROM {relation} ORDER BY {', '.join(keys)}").execution_options(
-        yield_per=CHUNK_SIZE
-    )
+    query = _reader_query(
+        table, relation, [*keys, *fields], suffix=f"ORDER BY {', '.join(keys)}"
+    ).execution_options(yield_per=CHUNK_SIZE)
     for row in connection.execute(query).mappings():
         sql_count += 1
         key = tuple(row[name] for name in keys)
@@ -498,8 +558,16 @@ def _compare_all_rows(connection, table, report, check, relation, keys, fields, 
         )
 
 
-def _reconcile_all_keys(connection, store, table, release, report):
-    contract = load_contract(table.name, release.contract_version)
+def _reconcile_all_keys(
+    connection: Connection,
+    store: ObjectStore,
+    table: Table,
+    release: DatasetRelease | None,
+    report: Reconciliation,
+) -> None:
+    contract = release.contract_snapshot if release else None
+    if contract is None:
+        contract = load_contract(table.name, release.contract_version if release else 1)
     source_keys = BUSINESS_KEYS[table.name]
     series = table is schema.series_observations
     fields = ["provider_symbol", "quality_status", "ingested_at", "is_current"]
@@ -529,12 +597,12 @@ def _reconcile_all_keys(connection, store, table, release, report):
     columns = [name for name in contract.fields if name in projection]
     groups = defaultdict(list)
     instruments = set()
-    for file in release.files:
+    files = release.files if release else []
+    for file in files:
         for row in read_records(store, file, columns=columns):
             instruments.add(row["instrument_id"])
             groups[tuple(row[name] for name in contract.business_key)].append(row)
-    # Apply the reader's own version assignment before quality or provider filtering.
-    # A non-current version (even a quarantined one) must keep its SQL identity.
+    # Assign reader ordinals over the staged history before provider filtering.
     version_rows = (
         row for group in groups.values() for row in _versions(group, contract, [], None)
     )
@@ -552,16 +620,19 @@ def _reconcile_all_keys(connection, store, table, release, report):
 
     # Query the actual pinned reader across the complete migrated date range. Comparing
     # its selected source with the SQL view also catches fallback/ranking differences.
-    client = QuantDataClient(store, release_id=release.release_id)
-    history = client.get_series_history if series else client.get_market_history
     keys = [key for key in source_keys if key != "provider_id"]
     fields = ["provider_id", "version_no", *fields]
-    frame = history(
-        sorted(instruments),
-        min(f.min_date for f in release.files),
-        max(f.max_date for f in release.files),
-        columns=[*keys, *fields],
-    )
+    current = []
+    if release:
+        client = QuantDataClient(store, release_id=release.release_id)
+        history = client.get_series_history if series else client.get_market_history
+        frame = history(
+            sorted(instruments),
+            min(f.min_date for f in release.files),
+            max(f.max_date for f in release.files),
+            columns=[*keys, *fields],
+        )
+        current = frame.astype(object).where(frame.notna(), None).to_dict("records")
     relation = "read_api.v_series_history" if series else "read_api.v_market_daily"
     _compare_all_rows(
         connection,
@@ -571,7 +642,7 @@ def _reconcile_all_keys(connection, store, table, release, report):
         relation,
         keys,
         fields,
-        frame.astype(object).where(frame.notna(), None).to_dict("records"),
+        current,
     )
 
 
@@ -597,7 +668,11 @@ def migrate(
         connection.exec_driver_sql("SET TRANSACTION READ ONLY")
         connection.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
         _archive_tables(connection, store, report, verify_only)
-        report.snapshot_id = sha256(_encode(report.tables)).hexdigest()
+        inventory = {
+            name: {"count": stats["count"], "objects": stats["objects"]}
+            for name, stats in report.tables.items()
+        }
+        report.snapshot_id = sha256(_encode(inventory)).hexdigest()
         refs = _archive_raw(connection, raw_root, store, report, verify_only)
         registry = _registry(connection, report)
         registry_key = f"catalog/registry/{registry.version}.json"
@@ -612,23 +687,27 @@ def migrate(
             return report
         candidates = []
         for table, (files, runs) in data.items():
+            try:
+                existing = catalog.resolve(table.name)
+            except FileNotFoundError:
+                existing = None
             if not files:
+                if existing is not None:
+                    report.discrepancies.append(f"Unexpected staged publication: {table.name}")
+                _reconcile_all_keys(connection, target, table, None, report)
                 continue
             release_id = f"migration-{report.snapshot_id}"
             report.releases[table.name] = release_id
             release = DatasetRelease(
                 dataset_id=table.name,
                 release_id=release_id,
+                contract_snapshot=load_contract(table.name, 1),
                 files=files,
                 source_runs=runs,
                 registry_key=registry_key,
                 created_at=connection.scalar(select(func.max(table.c.ingested_at))),
                 quality_report={"migration_snapshot": report.snapshot_id},
             )
-            try:
-                existing = catalog.resolve(table.name)
-            except FileNotFoundError:
-                existing = None
             if existing is None and verify_only:
                 report.discrepancies.append(f"Missing staged publication: {table.name}")
                 continue

@@ -7,9 +7,11 @@ import pytest
 
 from asset_data.ingestion.runtime import CollectionRunner
 from asset_data.orchestration.planner import DatasetSchedule, PlannedJob
-from asset_data.orchestration.state import Checkpoints, run_schedule
+from asset_data.orchestration.state import Checkpoints
+from asset_data.pipeline.planner import load_schedules
+from asset_data.pipeline.state import run_schedule
+from asset_data.release.catalog import ReleaseCatalog
 from asset_data.settings import Settings
-from asset_data.storage.catalog import ReleaseCatalog
 from asset_data.storage.object_store import MemoryObjectStore, ObjectMetadata
 
 
@@ -25,6 +27,20 @@ class Publisher:
         self.publish_count += 1
         self.releases[job.task_key] = run_id
         return run_id
+
+
+def test_pipeline_skips_targets_already_published_by_legacy_schedule() -> None:
+    schedules = load_schedules(Path("config/schedules.yaml"))
+    ecb = next(schedule for schedule in schedules if schedule.provider_id == "ecb")
+    store = MemoryObjectStore()
+    store.put(
+        "ops/checkpoints/ecb/series_observations/FX_EURUSD.json",
+        b'{"checkpoint":"2026-07-01","periods":{}}',
+    )
+    publisher = Publisher()
+    now = datetime(2026, 7, 1, 21, tzinfo=UTC)
+    assert run_schedule(now, [ecb], store, publisher).counts == {"skipped": 1}
+    assert publisher.publish_count == 0
 
 
 def test_last_failed_source_appears_in_cycle_release() -> None:

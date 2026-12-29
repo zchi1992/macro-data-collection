@@ -1,44 +1,29 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import date
 from typing import Protocol, runtime_checkable
 
-from asset_data.domain import MarketBarBatch, RawResponse, SeriesObservationBatch
+from asset_data.domain import MarketBarBatch, SeriesObservationBatch
+from asset_data.providers.base import (
+    AdapterError,
+    AuthenticationError,
+    ProviderSchemaError,
+    RateLimitError,
+    request_windows,
+)
 from asset_data.registry.loader import InstrumentConfig, ProviderSymbolConfig
 
-
-class AdapterError(RuntimeError):
-    pass
-
-
-class AuthenticationError(AdapterError):
-    pass
-
-
-class RateLimitError(AdapterError):
-    pass
-
-
-class ProviderSchemaError(AdapterError):
-    def __init__(self, message: str, *, raw_response: RawResponse | None = None) -> None:
-        super().__init__(message)
-        self.raw_response = raw_response
-
-    def attach_raw(self, raw_response: RawResponse) -> ProviderSchemaError:
-        self.raw_response = raw_response
-        return self
-
+__all__ = [
+    "AdapterError",
+    "AuthenticationError",
+    "Batch",
+    "ProviderAdapter",
+    "ProviderSchemaError",
+    "RateLimitError",
+    "request_windows",
+]
 
 Batch = MarketBarBatch | SeriesObservationBatch
-
-
-def request_windows(provider_id: str, start: date, end: date) -> Iterator[tuple[date, date]]:
-    days = 299 if provider_id == "coinbase" else 365
-    while start <= end:
-        last = min(start + timedelta(days=days - 1), end)
-        yield start, last
-        start = last + timedelta(days=1)
 
 
 @runtime_checkable

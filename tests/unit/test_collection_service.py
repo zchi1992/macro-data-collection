@@ -1,16 +1,47 @@
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
 import pytest
 
 from asset_data.ingestion.runtime import ApiInput, CollectionRunner, IngestionFailed
+from asset_data.ingestion.sources import replay_source
 from asset_data.settings import Settings
-from asset_data.storage.object_store import MemoryObjectStore
+from asset_data.storage.object_store import DigestMismatch, MemoryObjectStore
 from asset_data.storage.parquet import read_records
 
 DAY = date(2026, 7, 1)
 NOW = datetime(2026, 7, 16, tzinfo=UTC)
+
+
+def test_fred_index_fixture_does_not_return_sofr() -> None:
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    release = runner.ingest(
+        "series_observations", [ApiInput("fred", "EQ_US_SP500")], DAY, DAY, "index", NOW
+    )
+    row = read_records(store, release.files[0])[0]
+    assert (row["provider_symbol"], row["value"]) == ("SP500", Decimal("5200.25"))
+    assert store.get(release.outcomes["fred"].raw_keys[0]).body == (
+        Path("tests/fixtures/fred_index_close.json").read_bytes()
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider", "instrument", "dataset", "day"),
+    [
+        ("fred", "CMD_WTI", "series_observations", date(2026, 6, 30)),
+        ("coinbase", "CRYPTO_ETHUSD", "market_bars", DAY),
+    ],
+)
+def test_unmatched_fixture_never_publishes_another_symbol(provider, instrument, dataset, day):
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    with pytest.raises(IngestionFailed) as failed:
+        runner.ingest(dataset, [ApiInput(provider, instrument)], day, day, "missing", NOW)
+    assert not failed.value.outcomes[provider].raw_keys
+    with pytest.raises(FileNotFoundError):
+        runner.catalog.resolve(dataset)
 
 
 @pytest.mark.parametrize(
@@ -35,6 +66,126 @@ def test_provider_fixture_is_archived_and_published(provider, instrument, datase
     assert release.outcomes[provider].raw_manifests[0].startswith("ops/runs/one/")
     assert b"api_key" not in store.get(release.outcomes[provider].raw_manifests[0]).body
 
+    manifest = release.outcomes[provider].raw_manifests[0]
+    records, missing = replay_source(store, manifest)
+    assert not missing
+    assert len(records) == count
+    for record, row in zip(records, rows, strict=True):
+        assert record.observed_at == NOW
+        assert record.instrument_id == instrument
+        if provider == "coinbase":
+            assert record.close == row["close"]
+        else:
+            assert record.value == row["value"]
+            assert record.available_at == row["available_at"]
+
+
+def test_alfred_fallback_replays_only_the_successful_snapshot() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if "output_type" in request.url.params:
+            return httpx.Response(400, text="Series does not exist in ALFRED")
+        return httpx.Response(
+            200,
+            json={"observations": [{"date": str(DAY), "value": "8", "realtime_start": str(DAY)}]},
+        )
+
+    store = MemoryObjectStore()
+    runner = CollectionRunner(
+        store,
+        Settings(fred_api_key="test", max_http_attempts=2),
+        transport=httpx.MockTransport(respond),
+    )
+    release = runner.ingest(
+        "series_observations", [ApiInput("fred", "EQ_US_SP500")], DAY, DAY, "fallback", NOW
+    )
+    failed, success = release.outcomes["fred"].raw_manifests
+    with pytest.raises(ValueError, match="HTTP"):
+        replay_source(store, failed, runner.registry)
+    records, _ = replay_source(store, success, runner.registry)
+    assert records[0].provider_vintage_date is None
+    assert records[0].available_at == read_records(store, release.files[0])[0]["available_at"]
+
+
+def test_redirect_replay_preserves_original_vintage_request_without_credentials(caplog) -> None:
+    caplog.set_level("INFO", logger="httpx")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/download":
+            return httpx.Response(302, headers={"location": "/download?X-Amz-Signature=temporary"})
+        return httpx.Response(
+            200, content=Path("tests/fixtures/fred_observations.json").read_bytes()
+        )
+
+    store = MemoryObjectStore()
+    runner = CollectionRunner(
+        store, Settings(fred_api_key="example"), transport=httpx.MockTransport(respond)
+    )
+    day = date(2026, 6, 30)
+    release = runner.ingest(
+        "series_observations", [ApiInput("fred", "RATE_US_SOFR")], day, day, "redirect", NOW
+    )
+    assert "temporary" not in caplog.text
+    assert "example" not in caplog.text
+    redirect, success = release.outcomes["fred"].raw_manifests
+    for manifest in (redirect, success):
+        body = store.get(manifest).body
+        assert b"temporary" not in body
+        assert b"example" not in body
+    records, _ = replay_source(store, success, runner.registry)
+    assert [r.provider_vintage_date for r in records] == [date(2026, 7, 1), date(2026, 7, 15)]
+
+
+def test_replay_rejects_replaced_payload() -> None:
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    release = runner.ingest(
+        "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "swap", NOW
+    )
+    outcome = release.outcomes["ecb"]
+    key = outcome.raw_keys[0]
+    store.put(key, store.get(key).body.replace(b"1.1750", b"1.9999"))
+    with pytest.raises(DigestMismatch):
+        replay_source(store, outcome.raw_manifests[0], runner.registry)
+
+
+def test_treasury_replays_one_document_per_calendar_year_including_leap_year() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        year = request.url.params["field_tdr_date_value"]
+        xml = Path("tests/fixtures/treasury_yield_curve.xml").read_bytes()
+        return httpx.Response(200, content=xml.replace(b"2026", year.encode()))
+
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), transport=httpx.MockTransport(respond))
+    release = runner.ingest(
+        "series_observations",
+        [ApiInput("us_treasury", "RATE_US_TSY_10Y")],
+        date(2024, 1, 1),
+        date(2025, 7, 1),
+        "two-years",
+        NOW,
+    )
+    first, second = release.outcomes["us_treasury"].raw_manifests
+    for manifest, year in ((first, 2024), (second, 2025)):
+        records, _ = replay_source(store, manifest, runner.registry)
+        assert [row.observation_date for row in records] == [date(year, 7, 1)]
+
+
+def test_raw_manifest_failure_stops_parsing_and_publication() -> None:
+    class BrokenArchive(MemoryObjectStore):
+        def put_if_absent(self, key, body, *, metadata=None):
+            if key.startswith("ops/runs/fail/raw/"):
+                raise OSError("archive unavailable")
+            return super().put_if_absent(key, body, metadata=metadata)
+
+    runner = CollectionRunner(BrokenArchive(), Settings(), fixture=True)
+    with pytest.raises(IngestionFailed) as failed:
+        runner.ingest("series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "fail", NOW)
+    result = failed.value.outcomes["ecb"]
+    assert not result.raw_manifests
+    assert result.rows_received == 0
+    with pytest.raises(FileNotFoundError):
+        runner.catalog.resolve("series_observations")
+
 
 def test_failed_response_archived_before_retry_and_parser_failure() -> None:
     replies = iter([(503, b"busy"), (200, b"bad csv")])
@@ -53,6 +204,8 @@ def test_failed_response_archived_before_retry_and_parser_failure() -> None:
     assert [store.get(key).body for key in outcome.raw_keys] == [b"busy", b"bad csv"]
     assert store.get(failure.value.report_key).body
     assert failure.value.report_key.startswith("ops/runs/bad/")
+    snapshot = store.get(f"catalog/registry/{runner.registry.version}.json")
+    assert snapshot.body == runner.registry.model_dump_json().encode()
     with pytest.raises(FileNotFoundError):
         runner.catalog.resolve("series_observations")
 

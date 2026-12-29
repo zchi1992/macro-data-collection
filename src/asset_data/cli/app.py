@@ -20,9 +20,9 @@ from asset_data.adapters import (
 from asset_data.adapters.base import AuthenticationError, ProviderAdapter
 from asset_data.cli.ingest import register_ingestion
 from asset_data.observability import configure_logging
-from asset_data.orchestration.planner import ScheduleState, plan_due_jobs
-from asset_data.orchestration.schedule import due_groups, load_schedules
+from asset_data.orchestration.schedule import due_groups
 from asset_data.orchestration.service import CollectionService, RunOutcome
+from asset_data.pipeline.planner import ScheduleState, load_schedules, plan_due_jobs
 from asset_data.quality import QualityEngine, load_quality_rules
 from asset_data.registry.loader import Registry, load_registry, registry_rows
 from asset_data.settings import Settings, get_settings
@@ -75,8 +75,8 @@ def schedule_run(
     ] = False,
 ) -> None:
     """Publish due targets and persist retry state and a run report."""
-    from asset_data.ingestion.runtime import CollectionRunner
-    from asset_data.orchestration.state import run_schedule
+    from asset_data.pipeline.runtime import CollectionRunner
+    from asset_data.pipeline.state import run_schedule
     from asset_data.storage.object_store import MemoryObjectStore, ObjectStore, S3ObjectStore
 
     clock = _parse_datetime(now, "--now") if now else datetime.now(UTC)
@@ -131,7 +131,7 @@ def schedule_repair(
     fixture: Annotated[bool, typer.Option("--fixture")] = False,
 ) -> None:
     """After a guarded catalog rollback, requeue lost jobs while writers are paused."""
-    from asset_data.orchestration.state import repair_after_rollback
+    from asset_data.pipeline.state import repair_after_rollback
     from asset_data.storage.object_store import S3ObjectStore
 
     store = S3ObjectStore.from_settings(_settings(), prefix="fixtures/schedule" if fixture else "")

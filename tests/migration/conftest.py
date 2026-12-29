@@ -11,7 +11,13 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text, update
 from sqlalchemy.engine import make_url
 
-from asset_data.domain import MarketBar, RawResponse, SeriesObservation, VintageSource
+from asset_data.domain import (
+    MarketBar,
+    QualityStatus,
+    RawResponse,
+    SeriesObservation,
+    VintageSource,
+)
 from asset_data.registry.loader import load_registry, registry_rows
 from asset_data.storage.database import Repository
 from asset_data.storage.raw import LocalRawStore
@@ -111,6 +117,32 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
         ]
         if scenario == "out_of_order":
             records.reverse()
+        if scenario in {"mixed_quality", "warning_current"}:
+            first, latest = records
+            warning = latest if scenario == "warning_current" else first
+            warning.quality_status = QualityStatus.WARNING
+            records = [
+                first,
+                first.model_copy(
+                    update={
+                        "quality_status": QualityStatus.QUARANTINED,
+                        "value": Decimal("99"),
+                        "unit": "unrecognized",
+                    }
+                ),
+                latest,
+                first.model_copy(
+                    update={
+                        "quality_status": QualityStatus.MISSING,
+                        "observation_date": date(2026, 6, 1),
+                    }
+                ),
+            ]
+        if scenario == "all_unusable":
+            records[0].quality_status = QualityStatus.STALE
+            records[1].quality_status = QualityStatus.UNAVAILABLE
+        if scenario == "quarantined_current":
+            records[1].quality_status = QualityStatus.QUARANTINED
         if scenario == "sixth_key_out_of_order":
             records = [
                 record.model_copy(update={"observation_date": date(2026, 6, observation_day)})
@@ -134,7 +166,7 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
                 parser_version="fixture",
             )
             repo.upsert_series_observations(connection, payload_id=payload_id, records=records)
-            if scenario == "sixth_key_out_of_order":
+            if scenario in {"sixth_key_out_of_order", "mixed_quality"}:
                 candles_id = uuid4()
                 candles = raw.model_copy(
                     update={
@@ -175,6 +207,8 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
                     )
                     for volume in [7, 9]
                 ]
+                if scenario == "mixed_quality":
+                    bars[0].quality_status = QualityStatus.QUARANTINED
                 repo.upsert_market_bars(connection, payload_id=candles_id, records=bars)
         yield (
             engine,

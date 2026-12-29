@@ -6,7 +6,7 @@ ID 采集、归档、校验和版本化保存市场、利率、信用、外汇�
 
 ## 当前覆盖
 
-- 注册表包含 58 个 Tier 1 canonical instruments。
+- 现有采集配置涵盖 58 个 Tier 1 标的。
 - 已实现官方 Adapter：U.S. Treasury、New York Fed、FRED/ALFRED、ECB、Coinbase。
 - 已核验且存在 mapping 的序列可直接采集；需要 FRED API Key 的序列会明确返回配置错误。
 - 尚无稳定免费授权来源的指数、连续期货和非美国国债保留为 `pending`，不会使用代理序列冒充。
@@ -97,6 +97,7 @@ history = client.get_series_history(
 ## 文档
 
 - [架构](docs/architecture.md)
+- [数据字典与查询示例](docs/datasets/index.md)
 - [数据库](docs/database_schema.md)
 - [来源矩阵](docs/source_matrix.md)
 - [运维手册](docs/operations.md)

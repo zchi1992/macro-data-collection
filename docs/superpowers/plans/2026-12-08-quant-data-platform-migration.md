@@ -44,7 +44,6 @@ The highest priorities are data contracts, recoverable R2 publication, partition
 
 ## Progress
 
-
 - [x] (2026-12-11) Revised the seven implementation tasks and their acceptance checks using Superpowers writing-plans and the ExecPlan rules in `coding-agent-configs/.agent/PLANS.md`.
 - [x] (2026-12-11) Defined the classification, contract admission criteria, and storage layout in this plan.
 - [x] (2026-12-11) Ran the initial checks at `51f3787`. The lockfile, Ruff, Pyright, 19 unit tests and three PostgreSQL 18 integration tests passed.
@@ -57,7 +56,13 @@ The highest priorities are data contracts, recoverable R2 publication, partition
 - [ ] Run the migration against the owner's complete restored database and matching raw archive in private staging. Retain the reconciliation report and get cutover acceptance (Task 6).
 - [ ] Complete milestone 4, naming and compatibility (Task 7).
 
+- [x] (2026-12-29 08:30Z) Split the migration code by responsibility, published the data dictionary and exercised seven view definitions over the two v1 file contracts. Replayed archived inputs, verified the installed wheel and repeated the synthetic staging rehearsal.
+
 ## Surprises & Discoveries
+
+A backdated import can fail even when the latest source status is successful. The run report now records that specific attempt. Only eligible candidates can affect another source's quality flags. An initially identical capture can become a transition after a late correction, so its receipt keeps the original run and report.
+
+A signed redirect can leak through HTTP client logging before the response hook runs. The provider request context suppresses those URL logs. The raw manifest keeps the original public request parameters.
 
 
 The previous collector created four legacy versions for two ECB business keys in the dump rehearsal, including a second capture for an unchanged observation. The migration preserves those legacy versions and the raw bytes. In new ingestion, repeated identical source content shares its first availability.
@@ -70,6 +75,9 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
+On 2026-12-29 the owner chose a dataset-only registry. Start from consumer questions and declare the grain using Kimball and Tidy Data principles. Domains maintain identifiers and terms as rows in reference datasets. Existing mappings remain available through the PostgreSQL transition. Retain physical v1 snapshots and give consumers named views with domain-specific measures. Shared calendar calculations stay internal pending admission of a calendar dataset.
+
+The lossless migration archive contains every SQL row, including quarantined versions. Standard files admit only valid and warning rows. Compare archived and eligible counts separately and block promotion on a mismatch with current or historical SQL reads.
 
 Keep the object store general. Its backends enforce atomic creation and ETag matching. The collector and publisher choose which objects are immutable and when identical retries are safe. Only use conditional writes for release pointers and checkpoints.
 
@@ -83,19 +91,48 @@ Retain raw batches and all objects referenced by published releases. Market and 
 
 ## Outcomes & Retrospective
 
+On 2026-12-29 the revised exporter restored the synthetic PostgreSQL 18 backup and reconciled two business keys, four versions, two raw objects and eight query comparisons against a local S3 emulator. Staging and read-only verification reports matched byte for byte. A second scheduled collection at the same clock skipped the completed task. Outside the checkout the installed wheel read a pinned ECB fixture through `fx_reference_rates` at 1.1750 USD per EUR. The revised checkout passed frozen dependency sync, lock verification, Ruff, Pyright, both repository validators, database upgrade, reference sync and all 160 tests. The 11 deprecation warnings concern Alembic configuration and the legacy SQL client. Live acceptance remains open.
 
 The staging CLI on the disposable S3 service produced one publication followed by one checkpoint skip. A separate consumer environment, outside the checkout, loaded the packaged contracts and read the pinned release. The storage probe verified read-back, rejected an obsolete ETag and deleted only its temporary key. Repeat on private R2 with `uv run python scripts/verify_r2_staging.py EXPECTED_BUCKET`.
 
 The dump rehearsal used the pre-migration collector and two local ECB payloads. PostgreSQL 18 restored all nine tables. Two business keys, four canonical versions, two raw hashes, and eight current, revision and point-in-time comparisons reconciled. The staging writer and read-only verifier produced byte-identical JSON reports. These samples establish the verification procedure. The owner's archive and private staging bucket are still needed to measure coverage of the actual history.
 
-The checkout passed `uv lock --check`, `uv run ruff check .`, `uv run pyright`, both repository workflow/documentation validators, and all 129 tests with disposable PostgreSQL 18. The final reconciliation checked every current selection and version identity as well as the eight sample queries. The all-key comparison holds one dataset's projected rows in memory; size the rehearsal machine for the restored history.
+The original pre-cutover checkout passed `uv lock --check`, `uv run ruff check .`, `uv run pyright`, both repository workflow/documentation validators, and all 129 tests with disposable PostgreSQL 18. The final reconciliation checked every current selection and version identity as well as the eight sample queries. The all-key comparison holds one dataset's projected rows in memory; size the rehearsal machine for the restored history.
+
+## Pre-cutover architecture revision
+
+
+Maintain this plan under `.agent/PLANS.md`. Start in the existing PR worktree at
+`b59006c`. Keep the current package names, configuration paths, SQL compatibility
+and published v1 file identities through Task 7. Do not switch production writers.
+
+First split `src/asset_data/contracts.py` into versioned metadata, normalization
+and validation. Introduce a dataset-only registry and resolve shared fields before
+Parquet conversion. Source mappings select the contract version. Keep existing
+source identities for migration. New reference datasets own their instrument rows.
+Move release models to metadata and catalog operations to release. Verify with
+`uv run pytest tests/unit/test_release_catalog.py tests/unit/test_dataset_contracts.py`.
+
+In parallel, separate requests from offline parsers in providers and process,
+archive each payload before parsing and replay by its manifest. Move task planning
+and recovery into pipeline, extracting calendar math into utils. In the PostgreSQL
+exporter reconcile every archived SQL identity, then publish and compare only usable
+versions. Exercise collection, schedule and migration tests with a disposable database.
+
+Finally expose named domain views in `src/quant_data_client/` over the two existing
+release formats. Show consumers the grain, fields and units in `docs/datasets/`.
+Check historical reads, cutoffs, registry snapshots and a clean wheel install. Run
+the checks in Concrete execution and validation, push the reviewed commits to
+PR #12 and report synthetic versus live coverage. Revert these commits to roll
+back the application. Retain all immutable data and follow the guarded pointer
+and checkpoint recovery procedure if any rehearsal has advanced a pointer.
 
 ## Context, scope, and recovery
 
 
 Retain the provider adapters in `src/asset_data/adapters/`, canonical identifiers and provider mappings, quality rules, deterministic fixtures, and established collection semantics. Refactor `src/asset_data/orchestration/`, storage, settings, the CLI, and `src/asset_data_client/` around object storage and manifests. Retire PostgreSQL from ordinary runtime and the old cron/launchd entry points only after equivalent behavior, migration reconciliation, and rollback copies are verified. Preserve legacy exports and compatibility wrappers for the documented transition period.
 
-A canonical ID is the project's stable instrument or series identifier; provider-specific symbols map to it through the registry. R2 is an S3-compatible object store. Parquet is a typed columnar file format. A release manifest lists the immutable files that comprise a complete dataset snapshot. A release must include unchanged partitions as well as newly written ones, so pinned reads remain complete.
+A canonical ID is the project's stable instrument or series identifier; provider-specific symbols map to it through source reference data. R2 is an S3-compatible object store. Parquet is a typed columnar file format. A release manifest lists the immutable files that comprise a complete dataset snapshot. A release must include unchanged partitions as well as newly written ones, so pinned reads remain complete.
 
 ## Dataset classification and contract admission
 
@@ -113,9 +150,9 @@ Record the business topic (such as FX, rates, or equity sectors), record family,
 
 These are six classification choices, with no quota for how many contracts to implement. Tick trades and quotes, and events and state changes, are future categories. Defer their field definitions, data collection and R2 layouts. A membership's effective interval or the time of a revision can still be recorded on the corresponding fact.
 
-For each admitted dataset, keep one human-maintained contract in Git under `config/contracts/<dataset_id>/v<version>.yaml`. Define the grain, business key (fields identifying one logical fact), field types and nullability, measures and units, dimensions or registry references, provenance, and quality rules. Document effective/observation time, external availability, ingestion time, revision identity and deduplication. If publication time is unknown, label first ingestion as the earliest observed availability; never infer a release timestamp from an observation date. Attach source mapping and fixture references, a partition policy and its rationale. Keep the field schema in the contract so it is maintained once.
+For each admitted dataset, keep one human-maintained contract in Git under `config/contracts/<dataset_id>/v<version>.yaml`. Define the grain, business key (fields identifying one logical fact), field types and nullability, measures and units, dimensions or domain reference data, provenance, and quality rules. Document effective/observation time, external availability, ingestion time, revision identity and deduplication. If publication time is unknown, label first ingestion as the earliest observed availability; never infer a release timestamp from an observation date. Attach source mapping and fixture references, a partition policy and its rationale. Keep the field schema in the contract so it is maintained once.
 
-A hundred industry indexes with equivalent daily point semantics can share a contract and have separate registry entries. A second provider can reuse that contract with a source mapping after checking index identity, units, calendar, return methodology and revision semantics. Constituent weights introduce a member identity and effective period, so they require a separate admission decision. If an incoming source conflicts with the contract, retain the raw evidence and block standard publication until a mapping correction, compatible extension, new version or separate dataset is reviewed. Adding a nullable attribute can be compatible after testing old files and readers. Changing a unit, key or time meaning requires an explicit compatibility decision. A corrected observation creates a data revision under the existing contract when its definition is unchanged.
+A hundred industry indexes with equivalent daily point semantics can share a contract and have separate rows in a domain reference dataset. A second provider can reuse that contract with a source mapping after checking index identity, units, calendar, return methodology and revision semantics. Constituent weights introduce a member identity and effective period, so they require a separate admission decision. If an incoming source conflicts with the contract, retain the raw evidence and block standard publication until a mapping correction, compatible extension, new version or separate dataset is reviewed. Adding a nullable attribute can be compatible after testing old files and readers. Changing a unit, key or time meaning requires an explicit compatibility decision. A corrected observation creates a data revision under the existing contract when its definition is unchanged.
 
 Use [SDMX structure examples](https://github.com/sdmx-twg/sdmx-ml) to identify dimensions and measures, [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard) for the contract and quality template, and [Iceberg snapshots and manifests](https://github.com/apache/iceberg/blob/main/format/spec.md) for publication semantics. These are design references. The runtime uses the project's YAML contracts, PyArrow and R2.
 
@@ -201,13 +238,13 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 ### Task 1: Classify and admit datasets using source samples
 
 
-**Files:** Create `config/contracts/template.yaml`, `src/asset_data/contracts.py` and `tests/unit/test_dataset_contracts.py`. Update `docs/source_matrix.md`, `docs/architecture.md`, `docs/database_schema.md` and the registry/mappings in `config/instruments.yaml`. Add versioned contract files only for datasets justified by the admission steps below. Use the existing source fixtures under `tests/fixtures/`.
+**Files:** Create `config/contracts/template.yaml`, `src/asset_data/contracts.py` and `tests/unit/test_dataset_contracts.py`. Update `docs/source_matrix.md`, `docs/architecture.md`, `docs/database_schema.md` and the migration mappings in `config/instruments.yaml`. Add versioned contract files only for datasets justified by the admission steps below. Use the existing source fixtures under `tests/fixtures/`.
 
 **Interfaces:** In `src/asset_data/contracts.py`, expose `load_contract(dataset_id: str, version: int) -> DatasetContract` and `validate_record(contract: DatasetContract, record: Mapping[str, object]) -> None`. Raise `ValueError` for invalid standardized records. Adapters retain their source-specific parsers. The writer consumes the approved contract, including field types and partition policy; the reader resolves the contract version recorded in the manifest.
 
 1. Write `test_ecb_mapping_preserves_quote_direction` using `tests/fixtures/ecb_exr.csv`. For 2026-07-01 require the value 1.1750 USD per EUR. Reject an inverted unit paired with the unchanged value. Run `uv run pytest -q tests/unit/test_dataset_contracts.py::test_ecb_mapping_preserves_quote_direction` and observe failure before adding the contract loader.
 2. Classify existing Treasury, NY Fed, FRED, ECB and Coinbase feeds from the source matrix and fixtures. Document the candidate families for future sources. For an authorized Wind file, admit its actual contents through the same process in Task 4. Record an open entry when a sample, definition or usage right is missing.
-3. Write the reusable contract template, implement loading and validation, and document onboarding in this order: identify the grain and business key, inspect representative source bytes and timestamps, compare with admitted contracts, register the instrument or map the source where possible, then validate and approve any necessary contract. Mark the template as an example outside the published dataset registry.
+3. Write the reusable contract template, implement loading and validation, and document onboarding in this order: identify the grain and business key, inspect representative source bytes and timestamps, compare with admitted contracts, update reference data or map the source where possible, then validate and approve any necessary contract. Mark the template as an example outside the published dataset registry.
 4. Exercise three sample-driven decisions. For ECB, map the series key and units separately from daily values. For Treasury, preserve the 10-year coordinate and 4.25 percent value in `tests/fixtures/treasury_yield_curve.xml`; prove an absent tenor is not zero. Document how the curve and tenor remain recoverable if stored in a shared observation contract. For Coinbase, verify the first candle in `tests/fixtures/coinbase_candles.json` has open 102, close 108 and volume 1234.5, and maps to a venue and UTC interval. When admitting an equity price source, test its contract with a representative sample: preserve each supplied price series and its adjustment basis, and leave an unavailable adjusted series missing in v1.
 5. Add cases for a second compatible series reusing a contract, conflicting unit/time semantics blocking publication, identical input producing no new fact and a corrected value retaining its previous version. Verify each admitted contract against its fixture and record the rationale for reuse or separation in the matrix. Leave future families at classification level until evidence supports a contract.
 6. Run `uv run pytest -q tests/unit/test_dataset_contracts.py tests/unit/test_domain.py tests/unit/test_adapters.py`. Expect all fixture values, units and temporal checks to pass.
@@ -332,7 +369,7 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 
 1. Write `tests/migration/test_migration_reconciliation.py::test_missing_raw_object_blocks_cutover`. Remove one referenced raw object from a disposable export. Require a nonzero verification exit and an unchanged production pointer. The decisive assertion is `assert report.missing_references == [missing_key]`.
 2. Run `uv run pytest -q tests/migration/test_migration_reconciliation.py::test_missing_raw_object_blocks_cutover`. Expect a failure on the missing behavior or interface.
-3. Export registry, all canonical record versions, runs/items, quality issues, payload manifests, and each referenced raw object.
+3. Archive the source reference tables, all canonical record versions, runs/items, quality issues, payload manifests and each referenced raw object. Reconcile every row in the archive and only publish eligible versions to standard datasets.
 4. Add an explicit cutover runbook: pause writes, export final delta, reconcile again, change runtime configuration, run one scheduled collection and one fixed-release read; retain old PostgreSQL and raw files as rollback copies.
 5. Remove PostgreSQL from normal runtime, CI services, Docker startup, and required runtime dependencies only after the migration command has an isolated legacy dependency group.
 6. Run `uv run pytest tests/migration`; migration tests pass against a disposable PostgreSQL fixture.
@@ -347,12 +384,12 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 - Test: `tests/unit/test_legacy_entrypoints.py`, full unit suite
 
 **Interfaces:**
-- Consumers use `quant-data` and `quant_data_client.QuantDataClient`. During the transition the old CLI forwards the same arguments and exit status, and old module imports keep working for one release.
+- Consumers use `quant-data` and `qdp_client.QuantDataClient`. During the transition the old CLI forwards the same arguments and exit status, and old module imports keep working for one release.
 
 1. Write `tests/unit/test_legacy_entrypoints.py::test_legacy_cli_exposes_schedule_preview`. Run asset-data and quant-data with identical schedule preview arguments, fixed time and fixture state. Require exit code zero and capture the legacy deprecation notice separately on stderr. The decisive assertion is `assert legacy.stdout == current.stdout`.
 2. Run `uv run pytest -q tests/unit/test_legacy_entrypoints.py::test_legacy_cli_exposes_schedule_preview`. Expect a failure on the missing behavior or interface.
-3. Rename distribution to `quant-data-platform`, primary Python package to `quant_data`, CLI to `quant-data`, client to `QuantDataClient`, and environment prefix to `QUANT_DATA_`.
-4. Retain `asset_data`, `asset_data_client`, and `asset-data` compatibility wrappers for one release with deprecation warnings.
+3. Rename distribution to `quant-data-platform`, primary Python package to `qdp`, CLI to `quant-data`, client package to `qdp_client`, and environment prefix to `QUANT_DATA_`.
+4. Retain `asset_data`, `asset_data_client`, `quant_data_client` and `asset-data` compatibility wrappers for one release with deprecation warnings.
 5. Update README, architecture, operations, source matrix, scripts, Docker labels/service names, and CI references. Document Actions setup: add repository Secrets, enable workflow, run manually from Actions, inspect run steps/logs, and retrieve durable run/quality reports from R2.
 6. Remove obsolete PostgreSQL setup instructions from the normal quick start; keep migration-only instructions.
 7. Run `uv run pytest -q tests/unit/test_legacy_entrypoints.py` and require both CLI names to produce the same preview.
@@ -380,3 +417,5 @@ Added R2 subscription, private staging bucket setup, scoped writer and reader cr
 Revised on 2026-12-11 to replace the fixed five-schema inventory with a six-family classification, evidence-based contract admission and dataset-specific R2 layouts. The scheduled publication and direct-reader tasks now share these semantics. The two future families have roadmap scope only.
 
 Previously revised on 2026-12-11 to combine the Superpowers task format with the owner's selected ExecPlan tracking rule. Each task identifies a failing test, the behavior that makes it pass, and a verification command. Current milestone status is recorded in Progress.
+
+Revised on 2026-12-29 to align the pre-cutover modules, domain views and migration eligibility with the owner's architecture. Package and directory renames remain in Task 7.

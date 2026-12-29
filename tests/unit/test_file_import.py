@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -6,6 +7,7 @@ import pytest
 
 from asset_data.ingestion.file_import import ImportMapping, import_file
 from asset_data.ingestion.runtime import ApiInput, CollectionRunner, FileInput, IngestionFailed
+from asset_data.ingestion.sources import replay_source
 from asset_data.settings import Settings
 from asset_data.storage.object_store import MemoryObjectStore
 from asset_data.storage.parquet import read_records
@@ -106,6 +108,26 @@ def test_shipped_wind_template_requires_export_permission(tmp_path: Path) -> Non
         import_file(tmp_path / "private.csv", mapping, "one")
 
 
+def test_export_replays_from_archived_bytes_with_original_mapping(tmp_path: Path) -> None:
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    path = tmp_path / "data.csv"
+    path.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,1.2,USD_per_EUR\n")
+    mapping = wind_mapping()
+    release = runner.ingest(
+        "series_observations", [FileInput(path, mapping)], DAY, DAY, "capture", NOW
+    )
+    path.write_text("replaced")
+    manifest = release.outcomes["wind"].raw_manifests[0]
+    records, missing = replay_source(runner.store, manifest, runner.registry, mapping=mapping)
+    assert not missing
+    assert (records[0].value, records[0].observed_at) == (Decimal("1.2"), NOW)
+    changed = mapping.model_copy(update={"frequency": "monthly"})
+    with pytest.raises(ValueError, match="mapping"):
+        replay_source(runner.store, manifest, runner.registry, mapping=changed)
+    with pytest.raises(PermissionError):
+        replay_source(runner.store, manifest, runner.registry)
+
+
 @pytest.mark.parametrize(
     "broken",
     [
@@ -165,6 +187,25 @@ def test_identical_wind_data_after_failed_import_publishes_recovered_status(tmp_
     assert recovered.files == first.files
 
 
+def test_rejected_backfill_cannot_affect_peers_or_hide_its_failure(tmp_path: Path) -> None:
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    path = tmp_path / "replay.csv"
+    path.write_text("Symbol,Date,Value,Unit\nEURUSD.FX,2026-07-01,7.0,USD_per_EUR\n")
+    source = FileInput(path, wind_mapping())
+    runner.ingest("series_observations", [source], DAY, DAY, "later", NOW + timedelta(days=1))
+    release = runner.ingest(
+        "series_observations", [ApiInput("ecb", "FX_EURUSD"), source], DAY, DAY, "earlier", NOW
+    )
+    ecb = read_records(store, release.files[-1])[0]
+    assert ecb["quality_status"] == "valid"
+    assert not json.loads(ecb["quality_flags"])
+    report = json.loads(store.get(release.quality_report["report_key"]).body)
+    assert report["wind"]["status"] == "failed"
+    assert report["wind"]["run_id"] == "earlier"
+    assert release.outcomes["wind"].run_id == "later"
+
+
 def test_historical_replay_compares_the_preceding_capture(tmp_path: Path) -> None:
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(), fixture=True)
@@ -208,6 +249,11 @@ def test_late_change_restores_the_next_deduplicated_capture(tmp_path: Path) -> N
                 "series_observations", release.release_id, expected_release_id=release.release_id
             )
     client = QuantDataClient(store, release_id=release.release_id)
+    assert set(release.source_runs) == {"0", "1", "2", "3"}
+    for receipt in release.repeated_files:
+        report = json.loads(store.get(receipt.report_key).body)
+        assert report["wind"]["run_id"] == receipt.source_run
+        assert report["wind"]["raw_manifests"]
     for offset, expected in [(0, "1.20"), (1, "1.10"), (2, "1.20"), (3, "1.20")]:
         history = client.get_series_history(
             ["FX_EURUSD"], DAY, DAY, vintage=(NOW + timedelta(days=offset)).date()

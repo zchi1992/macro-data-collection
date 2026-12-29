@@ -4,14 +4,14 @@ family: Scalar observations, including separately identified curve coordinates
 grain: One provider's measure for one registered series and observation date.
 business_key: [instrument_id, provider_id, observation_date]
 fields:
-  instrument_id: {type: string}
-  provider_id: {type: string}
-  provider_symbol: {type: string}
-  available_at: {type: timestamp}
-  ingested_at: {type: timestamp}
-  vintage_source: {type: string}
-  quality_status: {type: string}
-  quality_flags: {type: string, nullable: true}
+  instrument_id: {ref: instrument_id}
+  provider_id: {ref: provider_id}
+  provider_symbol: {ref: provider_symbol}
+  available_at: {ref: available_at}
+  ingested_at: {ref: ingested_at}
+  vintage_source: {ref: vintage_source}
+  quality_status: {ref: quality_status}
+  quality_flags: {ref: quality_flags}
   observation_date: {type: date}
   value: {type: decimal}
   unit: {type: string}

@@ -5,28 +5,17 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from hashlib import sha256
 from io import BytesIO
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-from pydantic import BaseModel, Field
 
-from asset_data.contracts import DatasetContract, validate_record
-from asset_data.registry.loader import Registry
+from asset_data.metadata.manifests import Layout, ParquetFile
+from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.references import SourceReferences
 from asset_data.storage.object_store import DigestMismatch, ObjectStore, key_segment
 from asset_data.storage.writes import write_immutable
-
-type Layout = Literal["unpartitioned", "year", "year_month"]
-
-
-class ParquetFile(BaseModel):
-    key: str
-    sha256: str = Field(pattern="^[0-9a-f]{64}$")
-    row_count: int = Field(gt=0)
-    min_date: date
-    max_date: date
-    partition_values: dict[str, str]
-    layout: Layout
+from asset_data.validate.contracts import validate_record
 
 
 def _schema(contract: DatasetContract) -> pa.Schema:
@@ -72,7 +61,7 @@ def write_partitions(
     contract: DatasetContract,
     records: Iterable[Mapping[str, object]],
     *,
-    registry: Registry | None = None,
+    registry: SourceReferences | None = None,
 ) -> list[ParquetFile]:
     date_field = contract.partition.date_field
     layout = contract.partition.layout
@@ -128,8 +117,8 @@ def verify_file(
     contract: DatasetContract,
     file: ParquetFile,
     *,
-    registry: Registry | None = None,
-) -> None:
+    registry: SourceReferences | None = None,
+) -> list[dict[str, Any]]:
     parquet = _open_file(store, file)
     if parquet.schema_arrow != _schema(contract):
         raise ValueError(f"Parquet schema differs from contract: {file.key}")
@@ -146,3 +135,4 @@ def verify_file(
         raise ValueError(f"Incorrect partition: {file.key}")
     if _file_key(contract, partition, file.sha256) != file.key:
         raise ValueError(f"Malformed standard object key: {file.key}")
+    return rows

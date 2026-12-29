@@ -53,20 +53,22 @@ availability timestamps, missing values and revision rules against the source de
 
 | Finding | Decision |
 |---|---|
-| A new instrument fits the model and follows the same rules | Register the instrument and reuse the contract. |
+| A new instrument fits the model and follows the same rules | Add the corresponding domain reference data and reuse the contract. |
 | Another provider reports the same measure on a compatible basis | Map the provider symbol to the existing instrument and record the contract ID and version. |
 | A source corrects a value without changing its definition | Keep the contract version and append a data revision. An identical repeat preserves the first known availability. |
 | A source adds an optional field | Test old files and readers before accepting a compatible extension. |
 | The grain, key, unit or time meaning differs | Review whether a different mapping, contract version or separate dataset is required. |
 | The sample or definitions cannot establish compatibility | Keep permitted raw evidence and block standard publication until the mapping is reviewed. |
 
-See the [architecture guide](architecture.md#source-backed-dataset-admission) for the review
-process and the [schema guide](database_schema.md#versioned-file-contracts) for business keys
+See the [architecture invariants](architecture.md#architecture-invariants) for dataset
+boundaries and the [schema guide](database_schema.md#versioned-file-contracts) for business keys
 and time conventions.
 
 ### Dataset-to-Contract Mapping
 
-The [instrument registry](../config/instruments.yaml) identifies the provider's dataset and symbol.
+The [migration mappings](../config/instruments.yaml) identify each existing feed and symbol.
+New listings and bond issues belong in domain reference datasets. The dataset registry
+only needs an entry for each dataset definition and contract version.
 For mapped records, `transform_json.contract_id` and `transform_json.contract_version` select
 the internal contract. The two contracts in use are
 [`series_observations/v1`](../config/contracts/series_observations/v1.yaml) and
@@ -104,7 +106,7 @@ symbol, coverage or schedule has yet to be confirmed.
 | `credential_required` | The access method has been checked and requires an account or credential to run. |
 | `pending` | Source identity, meaning, access or rights remain unresolved. The instrument stays outside default production reads. |
 
-Registration alone does not enable collection. The [contract mappings](#dataset-to-contract-mapping)
+Listing a source here does not enable collection. The [contract mappings](#dataset-to-contract-mapping)
 and [provider terms](#data-providers) are listed separately from verification status.
 
 ### Equity Indices

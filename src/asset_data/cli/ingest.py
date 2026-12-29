@@ -6,8 +6,8 @@ from uuid import uuid4
 
 import typer
 
-from asset_data.ingestion.file_import import ImportMapping
-from asset_data.ingestion.runtime import ApiInput, CollectionRunner, FileInput, IngestionFailed
+from asset_data.pipeline.runtime import ApiInput, CollectionRunner, FileInput, IngestionFailed
+from asset_data.providers.files import ImportMapping
 from asset_data.settings import get_settings
 from asset_data.storage.object_store import S3ObjectStore
 

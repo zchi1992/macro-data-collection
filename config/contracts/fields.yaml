@@ -1,0 +1,9 @@
+# Stable v1 definitions. Use a new reference for incompatible field changes.
+instrument_id: {type: string, description: Stable identifier in the migration snapshot.}
+provider_id: {type: string, description: Upstream data provider.}
+provider_symbol: {type: string, description: Identifier in the source response or mapping.}
+available_at: {type: timestamp, description: Earliest supported availability in UTC.}
+ingested_at: {type: timestamp, description: Original UTC capture time.}
+vintage_source: {type: string, description: Evidence for the availability timestamp.}
+quality_status: {type: string, description: Outcome of the quality checks.}
+quality_flags: {type: string, nullable: true, description: Serialized quality findings.}
