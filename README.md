@@ -6,7 +6,7 @@ ID 采集、归档、校验和版本化保存市场、利率、信用、外汇�
 
 ## 当前覆盖
 
-- 现有采集配置涵盖 58 个 Tier 1 标的。
+- 现有采集配置涵盖 58 个金融标的，其中 13 个已完成数据来源核验。
 - 已实现官方 Adapter：U.S. Treasury、New York Fed、FRED/ALFRED、ECB、Coinbase。
 - 已核验且存在 mapping 的序列可直接采集；需要 FRED API Key 的序列会明确返回配置错误。
 - 尚无稳定免费授权来源的指数、连续期货和非美国国债保留为 `pending`，不会使用代理序列冒充。
@@ -48,12 +48,13 @@ UV_PROJECT_ENVIRONMENT=venv uv run asset-data sources verify --provider us_treas
 
 FRED/ALFRED 需要从 FRED 申请 API Key，并设置 `ASSET_DATA_FRED_API_KEY`。
 
-回填与每日采集：
+回填和每日采集默认选择已启用、有可用映射且来源状态为 `verified` 或
+`credential_required` 的标的。也可以用 `--instrument` 指定标的。
 
 ```bash
 UV_PROJECT_ENVIRONMENT=venv uv run asset-data backfill --instrument RATE_US_TSY_10Y --start 2021-01-01
 UV_PROJECT_ENVIRONMENT=venv uv run asset-data backfill --instrument CRYPTO_BTCUSD --start 2025-01-01
-UV_PROJECT_ENVIRONMENT=venv uv run asset-data collect --group tier1 --as-of 2026-07-30
+UV_PROJECT_ENVIRONMENT=venv uv run asset-data collect --as-of 2026-07-30
 UV_PROJECT_ENVIRONMENT=venv uv run asset-data collect-due
 UV_PROJECT_ENVIRONMENT=venv uv run asset-data retry --run-id <run-id>
 UV_PROJECT_ENVIRONMENT=venv uv run asset-data quality check --run-id <run-id>

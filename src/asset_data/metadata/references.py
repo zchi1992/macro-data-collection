@@ -43,7 +43,7 @@ class InstrumentConfig(BaseModel):
     price_type: str | None = None
     contract_type: str | None = None
     frequency: str = "daily"
-    importance_tier: int = 1
+    importance_tier: int = 1  # Preserve legacy SQL rows and source snapshot hashes.
     enabled: bool = True
     availability_status: str = "pending"
     metadata_json: dict[str, Any] = Field(default_factory=dict)

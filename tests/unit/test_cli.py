@@ -2,9 +2,31 @@ import json
 
 from typer.testing import CliRunner
 
-from asset_data.cli.app import EXIT_CONFIG, app
+from asset_data.cli.app import EXIT_CONFIG, _group_instruments, _registry, app
 
 runner = CliRunner()
+
+
+def test_collection_defaults_to_available_sources(monkeypatch) -> None:
+    groups = []
+    monkeypatch.setattr(
+        "asset_data.cli.app._run_collection", lambda **kw: groups.append(kw["group"])
+    )
+    for command in ("collect", "backfill"):
+        result = runner.invoke(app, [command])
+        assert result.exit_code == 0, result.output
+    assert groups == ["available", "available"]
+
+    registry = _registry()
+    selected = _group_instruments(registry, "available")
+    assert selected == _group_instruments(registry, "tier1")
+    assert len(selected) == 13
+    eur = registry.instrument("FX_EURUSD")
+    eur.importance_tier = 2
+    eur.availability_status = "credential_required"
+    assert _group_instruments(registry, "available") == selected
+    eur.availability_status = "pending"
+    assert "FX_EURUSD" not in _group_instruments(registry, "available")
 
 
 def test_registry_validate_command() -> None:

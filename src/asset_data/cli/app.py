@@ -209,7 +209,7 @@ def sources_verify(
 
 @app.command("backfill")
 def backfill(
-    group: Annotated[str, typer.Option("--group")] = "tier1",
+    group: Annotated[str, typer.Option("--group")] = "available",
     start: Annotated[str | None, typer.Option("--start")] = None,
     end: Annotated[str | None, typer.Option("--end")] = None,
     instrument: Annotated[list[str] | None, typer.Option("--instrument")] = None,
@@ -228,7 +228,7 @@ def backfill(
 
 @app.command("collect")
 def collect(
-    group: Annotated[str, typer.Option("--group")] = "tier1",
+    group: Annotated[str, typer.Option("--group")] = "available",
     as_of: Annotated[str | None, typer.Option("--as-of")] = None,
     instrument: Annotated[list[str] | None, typer.Option("--instrument")] = None,
 ) -> None:
@@ -380,13 +380,12 @@ def _adapters(settings: Settings) -> dict[str, ProviderAdapter]:
 
 
 def _group_instruments(registry: Registry, group: str) -> list[str]:
-    if group == "tier1":
+    # Keep the old group name as an alias for existing collection scripts.
+    if group in {"available", "tier1"}:
         candidates = [
             item.instrument_id
             for item in registry.instruments
-            if item.importance_tier == 1
-            and item.enabled
-            and item.availability_status in {"verified", "credential_required"}
+            if item.enabled and item.availability_status in {"verified", "credential_required"}
         ]
     elif group in {"market", "non_crypto"}:
         candidates = [
