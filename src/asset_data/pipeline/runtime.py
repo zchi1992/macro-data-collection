@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 
 from asset_data.metadata.manifests import CaptureFile, DatasetRelease, SourceOutcome
-from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import load_references
 from asset_data.metadata.registry import DatasetRegistry
 from asset_data.pipeline.freshness import SourceAttempt, SourceFreshness
@@ -137,7 +137,7 @@ class CollectionRunner:
 
     def _contract(
         self, dataset_id: str, sources: Sequence[ApiInput | FileInput]
-    ) -> DatasetContract:
+    ) -> DatasetDefinition:
         """All contributors to a snapshot must agree on its file schema."""
         versions: set[int] = set()
         for source in sources:
@@ -151,8 +151,8 @@ class CollectionRunner:
                 # read_source records individual failures alongside eligible peers.
                 continue
             ref = mapping.transform_json
-            if ref.get("contract_id") == dataset_id:
-                version = ref.get("contract_version")
+            if ref.get("dataset_id") == dataset_id:
+                version = ref.get("version")
                 if type(version) is not int or version < 1:
                     raise ValueError("Invalid mapped contract version")
                 versions.add(version)
@@ -301,12 +301,14 @@ class CollectionRunner:
                 )
             for provider, (updates, duplicates) in accepted.items():
                 findings[provider] = quality_findings(chain(updates, duplicates))
+                for row in chain(updates, duplicates):
+                    row.pop("_findings", None)
                 changed[provider] = updates
                 repeated.extend(duplicates)
                 reviewed[provider] = outcomes[provider].model_copy(
                     update={
                         "rows_inserted": len(updates),
-                        "quality_warnings": sum(r["quality_status"] == "warning" for r in updates),
+                        "quality_warnings": sum(bool(r["quality_flags"]) for r in updates),
                     }
                 )
             health.record_failures(reviewed)

@@ -1,8 +1,17 @@
 import json
+from datetime import date
+from decimal import Decimal
+from shutil import copytree
 
+import pytest
 from typer.testing import CliRunner
 
 from asset_data.cli.app import EXIT_CONFIG, _group_instruments, _registry, app
+from asset_data.pipeline.runtime import CollectionRunner
+from asset_data.release.catalog import ReleaseCatalog
+from asset_data.settings import Settings
+from asset_data.storage.object_store import MemoryObjectStore, S3ObjectStore
+from asset_data.storage.parquet import read_records
 
 runner = CliRunner()
 
@@ -48,7 +57,15 @@ def test_schedule_preview_requires_no_credentials() -> None:
     result = runner.invoke(app, ["schedule", "preview", "--now", "2026-07-01T21:30:00Z"])
     assert result.exit_code == 0, result.output
     jobs = json.loads(result.stdout)["due"]
-    assert any(job["task_key"] == "fred/series_observations/EQ_US_SP500/2026-07-01" for job in jobs)
+    assert {job["task_key"] for job in jobs} == {
+        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_3M/2026-07-01",
+        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_2Y/2026-07-01",
+        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_5Y/2026-07-01",
+        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_10Y/2026-07-01",
+        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_30Y/2026-07-01",
+        "fred/us_overnight_rates/RATE_US_SOFR/2026-06-30",
+        "ny_fed/us_overnight_rates/RATE_US_SOFR/2026-06-30",
+    }
 
 
 def test_live_schedule_requires_staging_acceptance(monkeypatch) -> None:
@@ -62,11 +79,86 @@ def test_live_schedule_requires_staging_acceptance(monkeypatch) -> None:
     get_settings.cache_clear()
 
 
-def test_offline_fixture_schedule_publishes_ecb() -> None:
-    result = runner.invoke(
-        app, ["schedule", "run", "--fixture", "--offline", "--now", "2026-07-01T21:30:00Z"]
+def test_schedule_preview_rejects_legacy_only_stream(monkeypatch, tmp_path) -> None:
+    config = copytree("config", tmp_path / "config")
+    (config / "schedules.yaml").write_text(
+        "policies: {}\n"
+        "streams:\n"
+        "  - schedule: {provider_id: fred, dataset_id: us_overnight_rates}\n"
+        "    instruments: [EQ_US_SP500]\n"
     )
+    monkeypatch.setattr("asset_data.cli.app._settings", lambda: Settings(config_root=config))
+    result = runner.invoke(app, ["schedule", "preview"])
+    assert result.exit_code == EXIT_CONFIG
+    assert "EQ_US_SP500" in result.stderr
+
+
+def test_offline_fixture_schedule_publishes_both_rates_datasets(monkeypatch) -> None:
+    store = MemoryObjectStore()
+    monkeypatch.setattr("asset_data.storage.object_store.MemoryObjectStore", lambda: store)
+    command = ["schedule", "run", "--fixture", "--offline", "--now", "2026-07-01T21:30:00Z"]
+    result = runner.invoke(app, command)
     assert result.exit_code == 0, result.output
     report = json.loads(result.stdout)
-    assert report["counts"]["published"] == 1
-    assert report["items"][0]["task_key"] == "ecb/series_observations/FX_EURUSD/2026-07-01"
+    assert report["counts"] == {"published": 2}
+    assert set(report["dataset_releases"]) == {"us_treasury_par_yield_curve", "us_overnight_rates"}
+    assert {item["task_key"] for item in report["items"]} == {
+        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_10Y/2026-07-01",
+        "fred/us_overnight_rates/RATE_US_SOFR/2026-06-30",
+    }
+    funding = ReleaseCatalog(store).resolve("us_overnight_rates")
+    rows = [row for file in funding.files for row in read_records(store, file)]
+    assert [(row["provider_vintage_date"], row["rate_pct"]) for row in rows] == [
+        (date(2026, 7, 1), Decimal("3.50"))
+    ]
+    replay = runner.invoke(app, command)
+    assert replay.exit_code == 0, replay.output
+    assert json.loads(replay.stdout)["counts"] == {"skipped": 2}
+
+
+@pytest.fixture
+def staging(monkeypatch) -> MemoryObjectStore:
+    store = MemoryObjectStore()
+    monkeypatch.setattr(
+        "asset_data.cli.ingest.get_settings", lambda: Settings(r2_staging_accepted=True)
+    )
+    monkeypatch.setattr(S3ObjectStore, "from_settings", lambda settings: store)
+    monkeypatch.setattr(
+        "asset_data.cli.ingest.CollectionRunner",
+        lambda store, settings: CollectionRunner(store, settings, fixture=True),
+    )
+    return store
+
+
+def _ingest_command(provider: str, instrument: str) -> list[str]:
+    return [
+        "ingest",
+        "collect",
+        "--provider",
+        provider,
+        "--instrument",
+        instrument,
+        "--start",
+        "2026-07-01",
+        "--end",
+        "2026-07-01",
+    ]
+
+
+def test_ingest_collect_publishes_mapped_dataset(staging) -> None:
+    result = runner.invoke(app, _ingest_command("ny_fed", "RATE_US_SOFR"))
+    assert result.exit_code == 0, result.output
+    release = ReleaseCatalog(staging).resolve("us_overnight_rates")
+    assert json.loads(result.stdout)["release_id"] == release.release_id
+
+
+def test_ingest_collect_rejects_legacy_only_mapping(staging) -> None:
+    result = runner.invoke(app, _ingest_command("ecb", "FX_EURUSD"))
+    assert result.exit_code == 1
+    assert "FX_EURUSD" in result.stderr
+    assert "admitted" in result.stderr
+
+
+def test_ingest_wind_is_unavailable() -> None:
+    result = runner.invoke(app, ["ingest", "wind", "--help"])
+    assert result.exit_code == 2

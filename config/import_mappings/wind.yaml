@@ -1,12 +1,12 @@
-# Reviewed schema example for a synthetic daily FX export. Supply a private,
+# Reviewed schema example for a synthetic daily SOFR export. Supply a private,
 # operator-approved mapping after verifying permission to store the source data.
 authorized: false
 admitted: false
-version: fx-daily-v1
-dataset_id: series_observations
+version: sofr-daily-v1
+dataset_id: us_overnight_rates
 contract_version: 1
 symbols:
-  EURUSD.FX: FX_EURUSD
+  SOFR.TEST: RATE_US_SOFR
 columns:
   provider_code: Symbol
   observation_date: Date

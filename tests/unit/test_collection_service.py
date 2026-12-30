@@ -1,6 +1,5 @@
 import json
 from datetime import UTC, date, datetime
-from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -16,43 +15,25 @@ DAY = date(2026, 7, 1)
 NOW = datetime(2026, 7, 16, tzinfo=UTC)
 
 
-def test_fred_index_fixture_does_not_return_sofr() -> None:
-    store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
-    release = runner.ingest(
-        "series_observations", [ApiInput("fred", "EQ_US_SP500")], DAY, DAY, "index", NOW
-    )
-    row = read_records(store, release.files[0])[0]
-    assert (row["provider_symbol"], row["value"]) == ("SP500", Decimal("5200.25"))
-    assert store.get(release.outcomes["fred"].raw_keys[0]).body == (
-        Path("tests/fixtures/fred_index_close.json").read_bytes()
-    )
-
-
 @pytest.mark.parametrize(
-    ("provider", "instrument", "dataset", "day"),
-    [
-        ("fred", "CMD_WTI", "series_observations", date(2026, 6, 30)),
-        ("coinbase", "CRYPTO_ETHUSD", "market_bars", DAY),
-    ],
+    ("provider", "instrument"),
+    [("fred", "EQ_US_SP500"), ("coinbase", "CRYPTO_BTCUSD"), ("ecb", "FX_EURUSD")],
 )
-def test_unmatched_fixture_never_publishes_another_symbol(provider, instrument, dataset, day):
+def test_out_of_scope_feeds_cannot_publish_rates(provider, instrument):
     runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
-    with pytest.raises(IngestionFailed) as failed:
-        runner.ingest(dataset, [ApiInput(provider, instrument)], day, day, "missing", NOW)
-    assert not failed.value.outcomes[provider].raw_keys
-    with pytest.raises(FileNotFoundError):
-        runner.catalog.resolve(dataset)
+    for dataset in ("us_overnight_rates", "us_treasury_par_yield_curve"):
+        with pytest.raises(ValueError, match="version"):
+            runner.ingest(dataset, [ApiInput(provider, instrument)], DAY, DAY, "missing", NOW)
+        with pytest.raises(FileNotFoundError):
+            runner.catalog.resolve(dataset)
 
 
 @pytest.mark.parametrize(
     ("provider", "instrument", "dataset", "target", "count"),
     [
-        ("ecb", "FX_EURUSD", "series_observations", DAY, 1),
-        ("fred", "RATE_US_SOFR", "series_observations", date(2026, 6, 30), 2),
-        ("us_treasury", "RATE_US_TSY_10Y", "series_observations", DAY, 1),
-        ("ny_fed", "RATE_US_SOFR", "series_observations", DAY, 1),
-        ("coinbase", "CRYPTO_BTCUSD", "market_bars", DAY, 1),
+        ("fred", "RATE_US_SOFR", "us_overnight_rates", date(2026, 6, 30), 2),
+        ("us_treasury", "RATE_US_TSY_10Y", "us_treasury_par_yield_curve", DAY, 1),
+        ("ny_fed", "RATE_US_SOFR", "us_overnight_rates", DAY, 1),
     ],
 )
 def test_provider_fixture_is_archived_and_published(provider, instrument, dataset, target, count):
@@ -74,11 +55,9 @@ def test_provider_fixture_is_archived_and_published(provider, instrument, datase
     for record, row in zip(records, rows, strict=True):
         assert record.observed_at == NOW
         assert record.instrument_id == instrument
-        if provider == "coinbase":
-            assert record.close == row["close"]
-        else:
-            assert record.value == row["value"]
-            assert record.available_at == row["available_at"]
+        assert record.value == row["yield_pct" if provider == "us_treasury" else "rate_pct"]
+        assert record.provider_vintage_date == row["provider_vintage_date"]
+        assert record.observed_at == row["ingested_at"]
 
 
 def test_alfred_fallback_replays_only_the_successful_snapshot() -> None:
@@ -97,14 +76,14 @@ def test_alfred_fallback_replays_only_the_successful_snapshot() -> None:
         transport=httpx.MockTransport(respond),
     )
     release = runner.ingest(
-        "series_observations", [ApiInput("fred", "EQ_US_SP500")], DAY, DAY, "fallback", NOW
+        "us_overnight_rates", [ApiInput("fred", "RATE_US_SOFR")], DAY, DAY, "fallback", NOW
     )
     failed, success = release.outcomes["fred"].raw_manifests
     with pytest.raises(ValueError, match="HTTP"):
         replay_source(store, failed, runner.registry)
     records, _ = replay_source(store, success, runner.registry)
     assert records[0].provider_vintage_date is None
-    assert records[0].available_at == read_records(store, release.files[0])[0]["available_at"]
+    assert records[0].available_at == read_records(store, release.files[0])[0]["ingested_at"]
 
 
 def test_redirect_replay_preserves_original_vintage_request_without_credentials(caplog) -> None:
@@ -123,7 +102,7 @@ def test_redirect_replay_preserves_original_vintage_request_without_credentials(
     )
     day = date(2026, 6, 30)
     release = runner.ingest(
-        "series_observations", [ApiInput("fred", "RATE_US_SOFR")], day, day, "redirect", NOW
+        "us_overnight_rates", [ApiInput("fred", "RATE_US_SOFR")], day, day, "redirect", NOW
     )
     assert "temporary" not in caplog.text
     assert "example" not in caplog.text
@@ -140,11 +119,11 @@ def test_replay_rejects_replaced_payload() -> None:
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(), fixture=True)
     release = runner.ingest(
-        "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "swap", NOW
+        "us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY, "swap", NOW
     )
-    outcome = release.outcomes["ecb"]
+    outcome = release.outcomes["ny_fed"]
     key = outcome.raw_keys[0]
-    store.put(key, store.get(key).body.replace(b"1.1750", b"1.9999"))
+    store.put(key, store.get(key).body.replace(b"3.68", b"3.78"))
     with pytest.raises(DigestMismatch):
         replay_source(store, outcome.raw_manifests[0], runner.registry)
 
@@ -158,7 +137,7 @@ def test_treasury_replays_one_document_per_calendar_year_including_leap_year() -
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(), transport=httpx.MockTransport(respond))
     release = runner.ingest(
-        "series_observations",
+        "us_treasury_par_yield_curve",
         [ApiInput("us_treasury", "RATE_US_TSY_10Y")],
         date(2024, 1, 1),
         date(2025, 7, 1),
@@ -180,12 +159,14 @@ def test_raw_manifest_failure_stops_parsing_and_publication() -> None:
 
     runner = CollectionRunner(BrokenArchive(), Settings(), fixture=True)
     with pytest.raises(IngestionFailed) as failed:
-        runner.ingest("series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "fail", NOW)
-    result = failed.value.outcomes["ecb"]
+        runner.ingest(
+            "us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY, "fail", NOW
+        )
+    result = failed.value.outcomes["ny_fed"]
     assert not result.raw_manifests
     assert result.rows_received == 0
     with pytest.raises(FileNotFoundError):
-        runner.catalog.resolve("series_observations")
+        runner.catalog.resolve("us_overnight_rates")
 
 
 def test_failed_response_archived_before_retry_and_parser_failure() -> None:
@@ -200,19 +181,28 @@ def test_failed_response_archived_before_retry_and_parser_failure() -> None:
         store, Settings(max_http_attempts=2), transport=httpx.MockTransport(respond)
     )
     with pytest.raises(IngestionFailed) as failure:
-        runner.ingest("series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "bad", NOW)
-    outcome = failure.value.outcomes["ecb"]
+        runner.ingest(
+            "us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY, "bad", NOW
+        )
+    outcome = failure.value.outcomes["ny_fed"]
     assert [store.get(key).body for key in outcome.raw_keys] == [b"busy", b"bad csv"]
     assert store.get(failure.value.report_key).body
     assert failure.value.report_key.startswith("ops/runs/bad/")
     snapshot = store.get(f"catalog/registry/{runner.registry.version}.json")
     assert snapshot.body == runner.registry.model_dump_json().encode()
     with pytest.raises(FileNotFoundError):
-        runner.catalog.resolve("series_observations")
+        runner.catalog.resolve("us_overnight_rates")
 
 
 def test_api_quarantine_blocks_whole_file() -> None:
-    body = Path("tests/fixtures/ecb_exr.csv").read_bytes().replace(b"1.1800", b"-100")
+    body = json.dumps(
+        {
+            "refRates": [
+                {"type": "SOFR", "effectiveDate": str(DAY), "percentRate": rate}
+                for rate in (3.65, 3.70)
+            ]
+        }
+    ).encode()
     runner = CollectionRunner(
         MemoryObjectStore(),
         Settings(),
@@ -220,35 +210,38 @@ def test_api_quarantine_blocks_whole_file() -> None:
     )
     with pytest.raises(IngestionFailed) as failure:
         runner.ingest(
-            "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, date(2026, 7, 2), "bad", NOW
+            "us_overnight_rates",
+            [ApiInput("ny_fed", "RATE_US_SOFR")],
+            DAY,
+            date(2026, 7, 2),
+            "bad",
+            NOW,
         )
     report = json.loads(runner.store.get(failure.value.report_key).body)
-    finding = report["ecb"]["quality_findings"][0]
-    assert finding["instrument_id"] == "FX_EURUSD"
-    assert finding["flags"][0]["rule_id"] == "fx_range"
+    finding = report["ny_fed"]["quality_findings"][0]
+    assert finding["instrument_id"] == "RATE_US_SOFR"
+    assert finding["flags"][0]["rule_id"] == "duplicate_business_key"
     assert finding["flags"][0]["severity"] == "error"
     with pytest.raises(FileNotFoundError):
-        runner.catalog.resolve("series_observations")
+        runner.catalog.resolve("us_overnight_rates")
 
 
 def test_new_tenor_cannot_inherit_another_tenors_success() -> None:
     runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
     ten = ApiInput("us_treasury", "RATE_US_TSY_10Y")
-    runner.ingest("series_observations", [ten], DAY, DAY, "first", NOW)
+    runner.ingest("us_treasury_par_yield_curve", [ten], DAY, DAY, "first", NOW)
     with pytest.raises(IngestionFailed):
         runner.ingest(
-            "series_observations",
+            "us_treasury_par_yield_curve",
             [ApiInput("us_treasury", "RATE_US_TSY_2Y")],
             DAY,
             DAY,
             "missing",
             NOW,
         )
-    next_release = runner.ingest(
-        "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "next", NOW
-    )
+    next_release = runner.ingest("us_treasury_par_yield_curve", [ten], DAY, DAY, "next", NOW)
     health = next_release.outcomes["us_treasury"]
-    assert health.status == "failed"
+    assert health.by_instrument["RATE_US_TSY_2Y"]["status"] == "failed"
     assert health.by_instrument["RATE_US_TSY_10Y"]["status"] == "success"
     assert health.by_instrument["RATE_US_TSY_2Y"]["last_success_at"] is None
 
@@ -270,9 +263,9 @@ def test_manual_r2_collection_requires_staging_acceptance(monkeypatch) -> None:
             "ingest",
             "collect",
             "--provider",
-            "ecb",
+            "ny_fed",
             "--instrument",
-            "FX_EURUSD",
+            "RATE_US_SOFR",
             "--start",
             str(DAY),
             "--end",
@@ -284,7 +277,7 @@ def test_manual_r2_collection_requires_staging_acceptance(monkeypatch) -> None:
 
 
 def test_backdated_schedule_clock_cannot_backdate_a_live_capture() -> None:
-    body = Path("tests/fixtures/ecb_exr.csv").read_bytes()
+    body = Path("tests/fixtures/ny_fed_rates.json").read_bytes()
     runner = CollectionRunner(
         MemoryObjectStore(),
         Settings(),
@@ -292,19 +285,19 @@ def test_backdated_schedule_clock_cannot_backdate_a_live_capture() -> None:
     )
     before_fetch = datetime.now(UTC)
     release = runner.ingest(
-        "series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "backdated", NOW
+        "us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY, "backdated", NOW
     )
     row = read_records(runner.store, release.files[0])[0]
-    assert row["available_at"] == row["ingested_at"] >= before_fetch
-    assert release.outcomes["ecb"].last_success_at >= row["ingested_at"]
+    assert row["ingested_at"] >= before_fetch
+    assert release.outcomes["ny_fed"].last_success_at >= row["ingested_at"]
 
 
 def test_same_task_reuses_winning_release_after_pointer_conflict(monkeypatch) -> None:
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(), fixture=True)
     competitor = CollectionRunner(store, Settings(), fixture=True)
-    args = ("series_observations", [ApiInput("ecb", "FX_EURUSD")], DAY, DAY)
-    task = "ecb/series_observations/FX_EURUSD/2026-07-01"
+    args = ("us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY)
+    task = "ny_fed/us_overnight_rates/RATE_US_SOFR/2026-07-01"
     winner = []
     publish = runner.catalog.publish
 
@@ -316,7 +309,7 @@ def test_same_task_reuses_winning_release_after_pointer_conflict(monkeypatch) ->
     monkeypatch.setattr(runner.catalog, "publish", race)
     recovered = runner.ingest(*args, "loser", NOW, task_key=task)
     assert recovered.release_id == winner[0].release_id
-    assert runner.catalog.resolve("series_observations") == recovered
+    assert runner.catalog.resolve("us_overnight_rates") == recovered
 
 
 @pytest.mark.parametrize("order", [("ny_fed", "fred"), ("fred", "ny_fed")])
@@ -331,15 +324,14 @@ def test_cross_source_quality_compares_visible_snapshots_in_either_order(order) 
     )
     for provider in order:
         release = runner.ingest(
-            "series_observations", [ApiInput(provider, "RATE_US_SOFR")], DAY, DAY, provider, NOW
+            "us_overnight_rates", [ApiInput(provider, "RATE_US_SOFR")], DAY, DAY, provider, NOW
         )
     row = read_records(runner.store, release.files[-1])[0]
-    assert row["quality_status"] == "warning"
     assert "cross_source_deviation" in row["quality_flags"]
     report = json.loads(runner.store.get(release.quality_report["report_key"]).body)
     finding = report[order[-1]]["quality_findings"][0]
     assert finding["instrument_id"] == "RATE_US_SOFR"
-    assert finding["flags"] == json.loads(row["quality_flags"])
+    assert [flag["rule_id"] for flag in finding["flags"]] == row["quality_flags"]
 
 
 def test_later_capture_cannot_change_an_earlier_official_vintages_quality() -> None:
@@ -358,9 +350,9 @@ def test_later_capture_cannot_change_an_earlier_official_vintages_quality() -> N
     )
     for provider in ("ny_fed", "fred"):
         release = runner.ingest(
-            "series_observations", [ApiInput(provider, "RATE_US_SOFR")], DAY, DAY, provider, NOW
+            "us_overnight_rates", [ApiInput(provider, "RATE_US_SOFR")], DAY, DAY, provider, NOW
         )
-    assert read_records(runner.store, release.files[-1])[0]["quality_status"] == "valid"
+    assert read_records(runner.store, release.files[-1])[0]["quality_flags"] == []
 
 
 @pytest.mark.parametrize(
@@ -368,7 +360,6 @@ def test_later_capture_cannot_change_an_earlier_official_vintages_quality() -> N
     [
         ("fred", "RATE_US_SOFR"),
         ("us_treasury", "RATE_US_TSY_10Y"),
-        ("ecb", "FX_EURUSD"),
         ("ny_fed", "RATE_US_SOFR"),
     ],
 )
@@ -385,8 +376,6 @@ def test_dated_missing_value_is_reported_alongside_valid_later_observation(provi
                 ]
             }
         ).encode()
-    elif provider == "ecb":
-        body = Path("tests/fixtures/ecb_exr.csv").read_bytes().replace(b"1.1750", b"")
     elif provider == "ny_fed":
         body = json.dumps(
             {
@@ -410,7 +399,7 @@ def test_dated_missing_value_is_reported_alongside_valid_later_observation(provi
         transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body)),
     )
     release = runner.ingest(
-        "series_observations",
+        "us_treasury_par_yield_curve" if provider == "us_treasury" else "us_overnight_rates",
         [ApiInput(provider, instrument)],
         date(2026, 6, 25),
         date(2026, 7, 2),

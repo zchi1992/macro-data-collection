@@ -20,7 +20,7 @@ information as it was known at a historical point in time.
 
 ```mermaid
 flowchart TD
-    A[Pipeline plans a request] --> B[Resolve contract and pin source mappings]
+    A[Pipeline plans a request] --> B[Resolve dataset definition and pin source mappings]
     B --> C[Provider fetches bytes or reads a file]
     C --> D[Release archives bytes and provenance in object storage]
     D --> E[Process parses and normalizes the archived input]
@@ -40,11 +40,11 @@ manifest if the checkpoint write failed.
 
 ```mermaid
 flowchart TD
-    A[Downstream query] --> B[Client selects a view and its source dataset]
+    A[Downstream query] --> B[Client selects a dataset]
     B --> C[Read catalog resolves latest or a supplied release ID]
     C --> D[Read pinned schema, source metadata and matching Parquet files]
     D --> E[Apply availability cutoff, revisions and source priority]
-    E --> F[Project domain columns and return the release ID]
+    E --> F[Select public columns and return the release ID]
 ```
 
 ## Code Map
@@ -56,18 +56,19 @@ collector still reads `config/quality_rules.yaml` (target name `config/check_rul
 and uses `config/instruments.yaml` for the existing feeds and their source mappings.
 The PostgreSQL `registry sync` command still imports those rows.
 
-The [dataset dictionary](datasets/index.md) describes the domain views in
-`metadata/datasets/`. They read the two existing v1 file formats. The dataset
-registry resolves the physical contracts in `config/contracts/` and expands
-shared definitions from `fields.yaml`. A release pins both its resolved contract
-and the source references used for that collection. The legacy object path
-`catalog/registry/` stores those references.
+The [dataset dictionary](datasets/index.md) covers two independent Parquet datasets.
+The registry resolves their definitions from `config/datasets/rates/us/` and
+expands explicit references to `config/fields.yaml`. The same definitions drive
+validation, writing, reading and dictionary generation. Each release pins the
+resolved definition and source references. The object path `catalog/registry/`
+stores those references.
 
 ```text
 .
 ├── .github/workflows/         CI, collection triggers and pull request automation
 ├── config/
-│   ├── contracts/            Versioned file contracts and reusable field definitions
+│   ├── datasets/             Business datasets grouped by domain and country
+│   ├── fields.yaml           Reusable field definitions
 │   ├── providers.yaml         Enabled providers and upstream request settings
 │   ├── schedules.yaml         Collection windows, retries and catch-up policies
 │   ├── check_rules.yaml       Adjustable quality checks, thresholds and actions
@@ -78,7 +79,7 @@ and the source references used for that collection. The legacy object path
 ├── src/
 │   ├── qdp/
 │   │   ├── metadata/          Metadata models and shared field definitions
-│   │   │   ├── datasets/      Versioned dataset definitions grouped by domain
+│   │   │   ├── models.py      Dataset, field and partition models
 │   │   │   ├── registry.py    Dataset discovery and contract lookup by dataset ID and version
 │   │   │   ├── references.py  Provider mappings and source reference models
 │   │   │   └── manifests.py   Raw archive and release manifest models
@@ -94,7 +95,6 @@ and the source references used for that collection. The legacy object path
 │   │   ├── settings.py        Runtime configuration loading and validation
 │   │   └── observability.py   Logging and diagnostics
 │   └── qdp_client/            Read-only dataset discovery and queries
-│       └── views/             Query-time projections, joins and reshaping
 └── tests/                     Source samples, module tests and dataset validation
 ```
 
@@ -107,7 +107,10 @@ and the source references used for that collection. The legacy object path
 - **Dataset boundaries.** Similar source layouts alone never justify combining
   datasets. Use views or derived datasets for consumer-specific splits, joins
   and reshaping.
-- **Registry scope.** The registry tracks dataset definitions and contract versions.
+- **Definition versions.** Increment `version` for changes to keys, fields, types,
+  nullability, units or meaning. Keep it stable across daily updates and corrections.
+  Each dataset has its own release history. Pin each release separately.
+- **Registry scope.** The registry tracks dataset definitions by dataset ID and version.
   Each domain maintains instrument data in its own reference datasets, such as
   equity universe membership and bond terms. New listings and bond issues enter
   these datasets as records without a separate registry entry.

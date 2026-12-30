@@ -5,10 +5,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from asset_data.ingestion.runtime import CollectionRunner
 from asset_data.orchestration.planner import DatasetSchedule, PlannedJob
 from asset_data.orchestration.state import Checkpoints
 from asset_data.pipeline.planner import load_schedules
+from asset_data.pipeline.runtime import CollectionRunner
 from asset_data.pipeline.state import run_schedule
 from asset_data.release.catalog import ReleaseCatalog
 from asset_data.settings import Settings
@@ -29,35 +29,36 @@ class Publisher:
         return run_id
 
 
-def test_pipeline_skips_targets_already_published_by_legacy_schedule() -> None:
+def test_pipeline_uses_independent_rates_checkpoints() -> None:
     schedules = load_schedules(Path("config/schedules.yaml"))
-    ecb = next(schedule for schedule in schedules if schedule.provider_id == "ecb")
+    fred = next(schedule for schedule in schedules if schedule.provider_id == "fred")
     store = MemoryObjectStore()
     store.put(
-        "ops/checkpoints/ecb/series_observations/FX_EURUSD.json",
-        b'{"checkpoint":"2026-07-01","periods":{}}',
+        "ops/checkpoints/fred/series_observations/RATE_US_SOFR.json",
+        b'{"checkpoint":"2026-06-30","periods":{}}',
     )
     publisher = Publisher()
     now = datetime(2026, 7, 1, 21, tzinfo=UTC)
-    assert run_schedule(now, [ecb], store, publisher).counts == {"skipped": 1}
-    assert publisher.publish_count == 0
+    assert run_schedule(now, [fred], store, publisher).counts == {"published": 1}
+    assert run_schedule(now, [fred], store, publisher).counts == {"skipped": 1}
+    assert publisher.publish_count == 1
 
 
 def test_last_failed_source_appears_in_cycle_release() -> None:
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(), fixture=True)
-    dataset = "series_observations"
-    ecb = DatasetSchedule(provider_id="ecb", dataset_id=dataset, instrument_id="FX_EURUSD")
+    dataset = "us_overnight_rates"
+    ny_fed = DatasetSchedule(provider_id="ny_fed", dataset_id=dataset, instrument_id="RATE_US_SOFR")
     fred = DatasetSchedule(provider_id="fred", dataset_id=dataset, instrument_id="RATE_US_SOFR")
-    # ECB has a July 1 observation. The FRED fixture ends in June.
-    report = run_schedule(datetime(2026, 7, 1, 21, tzinfo=UTC), [ecb, fred], store, runner)
+    # NY Fed has a July 1 observation. The FRED fixture ends in June.
+    report = run_schedule(datetime(2026, 7, 1, 21, tzinfo=UTC), [ny_fed, fred], store, runner)
     assert report.counts == {"published": 1, "failed": 1}
     latest = ReleaseCatalog(store).resolve(dataset)
-    assert latest.outcomes["ecb"].status == "success"
+    assert latest.outcomes["ny_fed"].status == "success"
     assert latest.outcomes["fred"].status == "failed"
     assert report.dataset_releases[dataset] == latest.release_id
-    state = Checkpoints(store).load([ecb, fred])
-    assert state.streams[ecb.key].checkpoint == date(2026, 7, 1)
+    state = Checkpoints(store).load([ny_fed, fred])
+    assert state.streams[ny_fed.key].checkpoint == date(2026, 7, 1)
     assert state.streams[fred.key].checkpoint is None
 
 
@@ -111,17 +112,17 @@ def test_rollback_requeues_entire_lost_range_in_bounded_chunks() -> None:
     from asset_data.storage.parquet import read_records
 
     store = MemoryObjectStore()
-    header, sample = Path("tests/fixtures/ecb_exr.csv").read_text().splitlines()[:2]
+    sample = Path("tests/fixtures/ny_fed_rates.json").read_text()
 
     def response(request: httpx.Request) -> httpx.Response:
-        day = request.url.params["endPeriod"]
-        return httpx.Response(200, text=header + "\n" + sample.replace("2026-07-01", day))
+        day = request.url.params["endDate"]
+        return httpx.Response(200, text=sample.replace("2026-07-01", day))
 
     runner = CollectionRunner(store, Settings(), transport=httpx.MockTransport(response))
     schedule = DatasetSchedule(
-        provider_id="ecb",
-        dataset_id="series_observations",
-        instrument_id="FX_EURUSD",
+        provider_id="ny_fed",
+        dataset_id="us_overnight_rates",
+        instrument_id="RATE_US_SOFR",
         catchup_limit=2,
         lookback_days=0,
     )

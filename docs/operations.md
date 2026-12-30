@@ -41,26 +41,30 @@ against the SQL snapshot. Each raw object's digest is checked against the
 decompressed archived bytes. The archive retains every original SQL identity,
 version number and quality status, including rejected records.
 
-Only `valid` and `warning` versions enter standard Parquet. A dataset with no
+Only `valid` and `warning` versions of the five Treasury tenors and SOFR enter standard Parquet. A dataset with no
 eligible versions has an archive and reconciliation results but no release or
 latest pointer. Each release pins its v1 contract and a registry retaining the
 restored provider selection priorities. Matching admitted symbols receive
 contract annotations. Eligible rows without a compatible definition block
 reconciliation.
 
+For every snapshot without an official vintage the exporter checks that the
+later of SQL `available_at` and `valid_from` falls on the UTC ingestion date.
+A mismatch blocks publication, including when a transaction crosses midnight.
+Review the archived row identified in the discrepancy before retrying.
+
 The legacy FRED adapter sometimes set an official vintage from the
 `realtime_start` in an ordinary response. The migration checks the archived
 request for the matching series, ALFRED output type and realtime window.
 An unsupported official-vintage claim blocks publication and identifies the
-source symbol and payload. For the admitted FRED SP500 price-index series,
-the old `unknown` unit can be identified as index points from the symbol
-and request. The report counts this conversion and the SQL archive keeps the
-original label.
+source symbol and payload. Other assets, including the S&P 500, remain
+in the SQL archive. The canonical table reports count their versions in
+`out_of_scope_versions`.
 
 The report lists table counts, chunk hashes, raw keys and digests, and dataset
 release IDs. Each table's `verified_rows` counts rows in byte-matched chunks
-and must equal `count`. Dataset `business_keys` and `versions` cover all SQL
-history. Compare `eligible_business_keys` and `eligible_versions` with
+and must equal `count`. Dataset `business_keys` and `versions` cover the SQL
+history of each admitted dataset. Compare `eligible_business_keys` and `eligible_versions` with
 `staged_business_keys` and `staged_versions`, respectively.
 
 For every eligible version, `versions_by_key` checks the reader's version
@@ -91,32 +95,20 @@ missing immutable objects after a failed attempt. Verify-only reads the staged
 bytes and release pointers without repairs. Preserve earlier successful
 rehearsals and the original dump/raw pair while investigating discrepancies.
 
-## Collect a provider or import a manual Wind export
+## Collect a rates feed
 
 After the conditional-write probe succeeds for the configured private staging
-bucket, set `ASSET_DATA_R2_STAGING_ACCEPTED=true` for the manual collector.
-Manual commands publish at that bucket's root. Keep licensed Wind exports and
-locally reviewed mapping files outside GitHub. The template in
-`config/import_mappings/wind.yaml` documents the expected fields. Use
-`provider_code` for the source identifier. Existing mappings that use
-`provider_symbol` still work. Map the optional `release_at` column only when
-the export provides an actual publication timestamp with a UTC offset.
-Blank values stay null. The mapping's `authorized` and `admitted` flags
-default to false. Use a reviewed mapping
-that records both storage authorization and contract admission for the actual
-export, instruments and units.
+bucket, set `ASSET_DATA_R2_STAGING_ACCEPTED=true`. Manual collection writes
+at the bucket root. Use separate credentials for the legacy service.
 
 ```bash
 uv run asset-data ingest collect --provider ny_fed --instrument RATE_US_SOFR \
   --start 2026-07-01 --end 2026-07-02
-uv run asset-data ingest wind --help
-uv run asset-data ingest wind /private/exports/authorized.csv \
-  --mapping /private/mappings/reviewed.yaml --start 2026-07-01 --end 2026-07-02
+uv run asset-data ingest collect --provider us_treasury --instrument RATE_US_TSY_10Y \
+  --start 2026-07-01 --end 2026-07-02
 ```
 
-The Wind command also accepts Parquet. Both commands print the dataset ID,
-release ID and run report key. Replaying an identical successful input reuses
-its prior data release and records the new raw attempt and report. A run report
+Each command prints the dataset ID, release ID and report key. A run report
 records each source's attempt in that run. Release outcomes track the most
 recent status per stream. A failed historical replay therefore leaves a newer
 successful status intact. Repeat receipts retain their run and report references
@@ -148,14 +140,14 @@ records, missing = replay_source(store, manifest_key)
 
 The first call works for unexpected response formats and unsuccessful HTTP
 responses. The second runs the matching parser against a successful response
-using the archived source mappings. For Wind, pass the original authorized
-`ImportMapping` as `mapping=`. Older captures without a pinned mapping may
+using the archived source mappings. Older captures without a pinned mapping may
 require the original configuration. Replay only returns parsed records and
 gaps. A corrected release still goes through validation and publication.
 
 ## Owner cutover and rollback
 
-1. Pause legacy cron/launchd writes and new R2 publishers. Record the legacy
+1. Scope the cutover to the two US rates datasets. Keep the legacy service
+   available for other assets. Pause writers for a consistent backup. Record the legacy
    runtime configuration, last successful runs, code revision and previous
    production release IDs. Back up PostgreSQL and the raw directory together.
 2. Restore the final dump and matched raw volume. Repeat the dry run, staging
@@ -189,7 +181,7 @@ from asset_data.storage.catalog import ReleaseCatalog
 from asset_data.storage.object_store import S3ObjectStore
 
 catalog = ReleaseCatalog(S3ObjectStore.from_settings(get_settings()))
-catalog.recover("market_bars", "KNOWN_GOOD_RELEASE_ID", expected_release_id="CURRENT_RELEASE_ID")
+catalog.recover("us_overnight_rates", "KNOWN_GOOD_RELEASE_ID", expected_release_id="CURRENT_RELEASE_ID")
 ```
 
 Keep writers paused while reconciling the scheduler checkpoints for the
@@ -197,7 +189,7 @@ restored release. The repair requeues tasks present only on the abandoned
 release history and can be repeated before resuming writers.
 
 ```bash
-uv run asset-data schedule repair --dataset market_bars \
+uv run asset-data schedule repair --dataset us_overnight_rates \
   --from-release CURRENT_RELEASE_ID --restored-release KNOWN_GOOD_RELEASE_ID
 ```
 

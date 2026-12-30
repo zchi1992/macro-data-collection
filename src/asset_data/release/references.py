@@ -19,4 +19,5 @@ def read_references(store: ObjectStore, key: str) -> SourceReferences:
     references = SourceReferences.model_validate_json(store.get(key).body)
     if key != reference_key(references.version):
         raise ValueError("Registry contents differ from the referenced version")
+    references.validate_curve_coordinates()
     return references

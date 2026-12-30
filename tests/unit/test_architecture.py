@@ -5,112 +5,152 @@ import pytest
 import yaml
 
 from asset_data.ingestion.runtime import ApiInput, CollectionRunner
+from asset_data.metadata.registry import DatasetRegistry
 from asset_data.settings import Settings
 from asset_data.storage.object_store import MemoryObjectStore
+from asset_data.storage.parquet import read_records
 from quant_data_client import QuantDataClient
 
 DAY = date(2026, 7, 1)
 NOW = datetime(2026, 7, 16, tzinfo=UTC)
-SERIES = "series_observations"
+CURVE = "us_treasury_par_yield_curve"
+FUNDING = "us_overnight_rates"
 
 
 def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
-    from asset_data.metadata.registry import DatasetRegistry
+    from shutil import copy
 
-    copytree("config/contracts", tmp_path / "contracts")
+    copytree("config/datasets", tmp_path / "datasets")
+    copy("config/fields.yaml", tmp_path)
     registry = DatasetRegistry(tmp_path)
-    assert registry.list_datasets() == ("market_bars", SERIES)
-    scalar = registry.get_dataset(SERIES, 1)
-    market = registry.get_dataset("market_bars", 1)
-    assert scalar.fields["provider_symbol"] == market.fields["provider_symbol"]
-    assert scalar.fields["provider_symbol"].description
-    scalar.fields.clear()
-    assert registry.get_dataset(SERIES, 1).fields
+    assert registry.list_datasets() == (FUNDING, CURVE)
+    curve = registry.get_dataset(CURVE, 1)
+    funding = registry.get_dataset(FUNDING, 1)
+    assert curve.fields["provider_code"] == funding.fields["provider_code"]
+    assert curve.fields["provider_code"].description
+    assert curve.fields["yield_pct"].unit == funding.fields["rate_pct"].unit == "percent"
+    assert curve.primary_key == ["observation_date", "tenor"]
+    assert funding.primary_key == ["observation_date", "instrument_id"]
+    curve.fields.clear()
+    assert registry.get_dataset(CURVE, 1).fields
+    for name, version in [(CURVE, 2), ("market_bars", 1), ("series_observations", 1)]:
+        with pytest.raises(ValueError):
+            registry.get_dataset(name, version)
+
+
+@pytest.mark.parametrize("bad", ["typo", "duplicate", "key"])
+def test_invalid_definitions_are_rejected(tmp_path, bad):
+    copytree("config", tmp_path / "config")
+    root = tmp_path / "config"
+    path = root / "datasets/rates/us/overnight_rates.yaml"
+    doc = yaml.safe_load(path.read_text())
+    if bad == "typo":
+        doc["fields"]["provider"] = {"ref": "typo"}
+    if bad == "key":
+        doc["primary_key"] = ["release_at"]
+    if bad == "duplicate":
+        path = path.with_name("duplicate.yaml")
+    path.write_text(yaml.safe_dump(doc))
     with pytest.raises(ValueError):
-        registry.get_dataset(SERIES, 2)
+        DatasetRegistry(root).get_dataset(FUNDING, 1)
 
 
-def test_all_public_field_definitions_can_be_referenced(tmp_path):
-    from asset_data.metadata.registry import DatasetRegistry
-
-    copytree("config/contracts", tmp_path / "contracts")
-    path = tmp_path / "contracts" / SERIES / "v1.yaml"
-    doc = yaml.safe_load(path.read_text())
-    fields = yaml.safe_load((tmp_path / "contracts" / "fields.yaml").read_text())
-    doc["fields"] = {name: {"ref": name} for name in fields}
-    doc["business_key"] = ["instrument_id", "provider", "observation_date"]
-    path.write_text(yaml.safe_dump(doc))
-    contract = DatasetRegistry(tmp_path).get_dataset(SERIES, 1)
-    assert contract.fields["observation_time"].type == "time"
-    assert contract.fields["quality_flags"].type == "list[string]"
-    assert "quality_status" not in contract.fields
-
-
-def test_unknown_field_reference_is_rejected(tmp_path):
-    from asset_data.metadata.registry import DatasetRegistry
-
-    copytree("config/contracts", tmp_path / "contracts")
-    path = tmp_path / "contracts" / SERIES / "v1.yaml"
-    doc = yaml.safe_load(path.read_text())
-    doc["fields"]["value"] = {"ref": "typo"}
-    path.write_text(yaml.safe_dump(doc))
-    with pytest.raises(ValueError, match="typo"):
-        DatasetRegistry(tmp_path).get_dataset(SERIES, 1)
-
-
-def test_mapped_version_is_used_through_publication_and_pinned_reads(tmp_path):
+def test_independent_physical_datasets_and_pinned_versions(tmp_path):
     root = tmp_path / "config"
     copytree("config", root)
-    path = root / "contracts" / SERIES / "v1.yaml"
+    path = root / "datasets/rates/us/overnight_rates.yaml"
     doc = yaml.safe_load(path.read_text())
     doc["version"] = 2
-    path.with_name("v2.yaml").write_text(yaml.safe_dump(doc, sort_keys=False))
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
     ref = root / "instruments.yaml"
-    ref.write_text(ref.read_text().replace("contract_version: 1", "contract_version: 2"))
+    ref.write_text(
+        ref.read_text().replace(
+            f"dataset_id: {FUNDING}, version: 1", f"dataset_id: {FUNDING}, version: 2"
+        )
+    )
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(config_root=root), fixture=True)
-    release = runner.ingest(SERIES, [ApiInput("ecb", "FX_EURUSD")], DAY, DAY, "test", NOW)
-    assert release.contract_version == release.outcomes["ecb"].contract_version == 2
-    assert "/schema=v2/" in release.files[0].key
-    client = QuantDataClient(store, release_id=release.release_id)
-    assert client.get_latest_series().attrs["contract_version"] == 2
-    assert client.get_latest_series()["instrument_id"].tolist() == ["FX_EURUSD"]
-
-
-def test_each_request_window_preserves_its_original_capture_time():
-    from decimal import Decimal
-
-    from asset_data.domain import SeriesObservation, VintageSource
-
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
-    contract = runner.datasets.get_dataset(SERIES, 1)
-    records = [
-        SeriesObservation(
-            instrument_id="FX_EURUSD",
-            provider_id="ecb",
-            provider_symbol="EXR/D.USD.EUR.SP00.A",
-            observation_date=day,
-            unit="USD_per_EUR",
-            frequency="daily",
-            value=Decimal("1.2"),
-            observed_at=when,
-            available_at=when,
-            vintage_source=VintageSource.INGESTION_SNAPSHOT,
-        )
-        for day, when in [(DAY, NOW), (date(2026, 7, 2), NOW.replace(hour=1))]
-    ]
-    from asset_data.validate.batch import validate_batch
-
-    rows = validate_batch(contract, records, NOW.replace(hour=1), runner.registry, runner.quality)
-    assert [row["ingested_at"] for row in rows] == [NOW, NOW.replace(hour=1)]
-    assert [row["available_at"] for row in rows] == [NOW, NOW.replace(hour=1)]
+    ids = {}
+    for name, provider, instrument, version, measure in [
+        (FUNDING, "ny_fed", "RATE_US_SOFR", 2, "rate_pct"),
+        (CURVE, "us_treasury", "RATE_US_TSY_10Y", 1, "yield_pct"),
+    ]:
+        release = runner.ingest(name, [ApiInput(provider, instrument)], DAY, DAY, name, NOW)
+        ids[name] = release.release_id
+        assert release.contract_version == release.outcomes[provider].contract_version == version
+        assert release.files[0].key.startswith(f"standard/{name}/schema=v{version}/")
+        row = read_records(store, release.files[0])[0]
+        assert row["provider"] == provider and row[measure] > 0
+        assert row["quality_flags"] == []
+        assert not {"value", "provider_id", "provider_symbol", "quality_status"} & row.keys()
+        client = QuantDataClient(store, release_id=release.release_id)
+        assert client.list_datasets() == [name]
+        assert client.describe_dataset(name)["contract_version"] == version
+        assert client.get_dataset(name)[measure].tolist() == [row[measure]]
+    assert ids[CURVE] != ids[FUNDING]
+    assert set(QuantDataClient(store).list_datasets()) == set(ids)
 
 
 def test_mixed_contract_versions_never_share_a_release():
     runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
-    runner.registry.mapping_for("RATE_US_SOFR", "fred").transform_json["contract_version"] = 2
+    runner.registry.mapping_for("RATE_US_SOFR", "fred").transform_json["version"] = 2
     feeds = [ApiInput(provider, "RATE_US_SOFR") for provider in ["fred", "ny_fed"]]
-    with pytest.raises(ValueError, match="contract version"):
-        runner.ingest(SERIES, feeds, DAY, DAY, "mixed", NOW)
+    with pytest.raises(ValueError, match="version"):
+        runner.ingest(FUNDING, feeds, DAY, DAY, "mixed", NOW)
     with pytest.raises(FileNotFoundError):
-        runner.catalog.resolve(SERIES)
+        runner.catalog.resolve(FUNDING)
+
+
+def test_dictionary_matches_declared_fields_and_sources():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    output = subprocess.check_output(
+        [sys.executable, "scripts/generate_dataset_dictionary.py"], text=True
+    )
+    assert Path("docs/datasets/index.md").read_text() == output
+
+
+def test_duplicate_tenor_cannot_collapse_distinct_treasury_instruments(tmp_path):
+    from asset_data.metadata.references import load_references
+    from asset_data.release.references import pin_references, read_references
+
+    root = tmp_path / "config"
+    copytree("config", root)
+    sources = load_references(root)
+    sources.mapping_for("RATE_US_TSY_2Y").transform_json["tenor"] = "10Y"
+    store = MemoryObjectStore()
+    key = pin_references(store, sources)
+    with pytest.raises(ValueError, match="tenor"):
+        read_references(store, key)
+    path = root / "instruments.yaml"
+    path.write_text(path.read_text().replace("tenor: 2Y", "tenor: 10Y"))
+    with pytest.raises(ValueError, match="tenor"):
+        load_references(root)
+
+
+def test_loader_rejects_absent_fields_section(tmp_path):
+    root = tmp_path / "config"
+    copytree("config", root)
+    path = root / "datasets/rates/us/overnight_rates.yaml"
+    path.write_text("dataset_id: incomplete\nversion: 1\n")
+    with pytest.raises(ValueError, match="fields"):
+        DatasetRegistry(root)
+
+
+def test_new_structure_cannot_reuse_published_version(tmp_path):
+    store = MemoryObjectStore()
+    runner = CollectionRunner(store, Settings(), fixture=True)
+    feeds = [ApiInput("ny_fed", "RATE_US_SOFR")]
+    first = runner.ingest(FUNDING, feeds, DAY, DAY, "first", NOW)
+    root = tmp_path / "config"
+    copytree("config", root)
+    path = root / "datasets/rates/us/overnight_rates.yaml"
+    doc = yaml.safe_load(path.read_text())
+    doc["primary_key"] = ["observation_date"]
+    path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    changed = CollectionRunner(store, Settings(config_root=root), fixture=True)
+    with pytest.raises(ValueError, match="new version"):
+        changed.ingest(FUNDING, feeds, DAY, DAY, "change", NOW.replace(hour=1))
+    assert runner.catalog.resolve(FUNDING).release_id == first.release_id

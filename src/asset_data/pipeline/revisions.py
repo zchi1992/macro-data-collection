@@ -1,14 +1,13 @@
 """Compare candidate facts with visible peer observations and prior captures."""
 
-import json
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date, datetime
 from typing import Any
 
 from asset_data.domain import QualityStatus, SeriesObservation
-from asset_data.metadata.facts import fact_hash
-from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.facts import fact_hash, history_row
+from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import SourceReferences
 from asset_data.validate.batch import BatchQualityError
 from asset_data.validate.checks import QualityEngine
@@ -19,7 +18,7 @@ type Row = dict[str, Any]
 class ReleaseWindow:
     def __init__(
         self,
-        contract: DatasetContract,
+        contract: DatasetDefinition,
         committed: Iterable[Row],
         repeats: Iterable[Row] = (),
     ) -> None:
@@ -39,11 +38,7 @@ class ReleaseWindow:
             self._index_peer(row)
 
     def _index_peer(self, row: Row) -> None:
-        if self.contract.dataset_id == "series_observations" and row["quality_status"] in {
-            QualityStatus.VALID,
-            QualityStatus.WARNING,
-        }:
-            self.peers[(row["instrument_id"], row["observation_date"])].append(row)
+        self.peers[(row["instrument_id"], row["observation_date"])].append(row)
 
     def _key(self, row: Row) -> tuple[Any, ...]:
         return (
@@ -97,9 +92,6 @@ class ReleaseWindow:
                 eligible[provider] = self.changes(batch)
             except ValueError as error:
                 failures[provider] = error
-        if self.contract.dataset_id != "series_observations":
-            return eligible, failures
-
         for provider in eligible:
             for row in batches[provider]:
                 self._index_peer(row)
@@ -112,7 +104,7 @@ class ReleaseWindow:
                         [self._check_peers(row, quality, registry) for row in repeats],
                     )
                     if any(
-                        row["quality_status"] == QualityStatus.QUARANTINED
+                        row.get("_quarantined")
                         for group in reviewed
                         for row in group
                     ):
@@ -131,11 +123,13 @@ class ReleaseWindow:
 
     def _check_peers(self, row: Row, quality: QualityEngine, registry: SourceReferences) -> Row:
         latest: dict[str, Row] = {}
+        current_row = history_row(self.contract, row)
         for peer in self.peers[(row["instrument_id"], row["observation_date"])]:
+            peer = history_row(self.contract, peer)
             provider = peer["provider_id"]
             if (
-                provider == row["provider_id"]
-                or peer["available_at"] > row["available_at"]
+                provider == row["provider"]
+                or peer["available_at"] > current_row["available_at"]
                 or peer["ingested_at"] > row["ingested_at"]
             ):
                 continue
@@ -148,7 +142,7 @@ class ReleaseWindow:
         if not latest:
             return row
         obs = SeriesObservation.model_validate(
-            row | {"quality_flags": json.loads(row["quality_flags"])}
+            current_row | {"quality_flags": row.get("_findings", [])}
         )
         for provider, peer in latest.items():
             quality.evaluate_cross_source(
@@ -157,9 +151,12 @@ class ReleaseWindow:
                 other_provider=provider,
                 other_value=peer["value"],
             )
-        return row | {
-            "quality_status": obs.quality_status,
-            "quality_flags": json.dumps(
-                [f.model_dump(mode="json") for f in obs.quality_flags], sort_keys=True
-            ),
-        }
+        reviewed = row.copy()
+        if obs.quality_status == QualityStatus.QUARANTINED:
+            reviewed["_quarantined"] = True
+        if obs.quality_flags:
+            reviewed["_findings"] = [f.model_dump(mode="json") for f in obs.quality_flags]
+            reviewed["quality_flags"] = list(
+                dict.fromkeys([*row["quality_flags"], *(f.rule_id for f in obs.quality_flags)])
+            )
+        return reviewed

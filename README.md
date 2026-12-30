@@ -4,7 +4,7 @@
 ID 采集、归档、校验和版本化保存市场、利率、信用、外汇、商品与加密货币数据；不计算收益率、
 波动率、因子或交易信号。
 
-## 当前覆盖
+## 当前覆盖（迁移前的 PostgreSQL 采集器）
 
 - 现有采集配置涵盖 58 个金融标的，其中 13 个已完成数据来源核验。
 - 已实现官方 Adapter：U.S. Treasury、New York Fed、FRED/ALFRED、ECB、Coinbase。
@@ -15,7 +15,12 @@ ID 采集、归档、校验和版本化保存市场、利率、信用、外汇�
 
 ## Try the versioned data path
 
-From a checkout with Python 3.13 and uv, use the ECB sample to exercise the
+The first R2 edition publishes two independent [US rates datasets](docs/datasets/index.md).
+The Treasury curve covers 3M, 2Y, 5Y, 10Y and 30Y. Overnight funding covers SOFR.
+Regenerate the dictionary with
+`uv run python scripts/generate_dataset_dictionary.py > docs/datasets/index.md`.
+
+From a checkout with Python 3.13 and uv, use Treasury and FRED samples to exercise the
 scheduler, validation and Parquet release locally. The fixture run uses an
 in-memory store and makes no provider requests.
 
@@ -28,7 +33,7 @@ uv run asset-data schedule run --fixture --offline --now 2026-07-01T21:30:00Z
 For a persistent staging run, configure the private bucket, remove `--offline`
 and keep `--fixture`. The fixture uses the `fixtures/schedule/` prefix. Repeat
 the command with the same time to see the scheduler skip the published target.
-Use the release ID in the run report for a reproducible downstream read.
+Save each dataset's release ID separately for reproducible downstream reads.
 The PostgreSQL commands below describe the legacy collector during migration.
 See [operations](docs/operations.md) for cutover and rollback and
 [downstream access](docs/downstream_access.md) for the reader interface.

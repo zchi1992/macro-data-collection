@@ -19,10 +19,16 @@ from asset_data.adapters import (
 )
 from asset_data.adapters.base import AuthenticationError, ProviderAdapter
 from asset_data.cli.ingest import register_ingestion
+from asset_data.metadata.registry import CURVE, FUNDING
 from asset_data.observability import configure_logging
 from asset_data.orchestration.schedule import due_groups
 from asset_data.orchestration.service import CollectionService, RunOutcome
-from asset_data.pipeline.planner import ScheduleState, load_schedules, plan_due_jobs
+from asset_data.pipeline.planner import (
+    DatasetSchedule,
+    ScheduleState,
+    load_schedules,
+    plan_due_jobs,
+)
 from asset_data.quality import QualityEngine, load_quality_rules
 from asset_data.registry.loader import Registry, load_registry, registry_rows
 from asset_data.settings import Settings, get_settings
@@ -52,6 +58,14 @@ EXIT_UPSTREAM = 40
 EXIT_INTERNAL = 50
 
 
+def _schedules(settings: Settings) -> list[DatasetSchedule]:
+    try:
+        return load_schedules(settings.config_root / "schedules.yaml")
+    except (KeyError, ValueError, FileNotFoundError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(EXIT_CONFIG) from error
+
+
 @schedule_app.command("preview")
 def schedule_preview(
     now: Annotated[str | None, typer.Option("--now")] = None,
@@ -59,7 +73,7 @@ def schedule_preview(
 ) -> None:
     """Plan from local configuration and an optional ScheduleState JSON snapshot."""
     clock = _parse_datetime(now, "--now") if now else datetime.now(UTC)
-    schedules = load_schedules(_settings().config_root / "schedules.yaml")
+    schedules = _schedules(_settings())
     snapshot = ScheduleState.model_validate_json(state.read_bytes()) if state else ScheduleState()
     typer.echo(plan_due_jobs(clock, schedules, snapshot).model_dump_json(indent=2))
 
@@ -68,7 +82,7 @@ def schedule_preview(
 def schedule_run(
     now: Annotated[str | None, typer.Option("--now")] = None,
     fixture: Annotated[
-        bool, typer.Option("--fixture", help="Use the checked-in ECB sample.")
+        bool, typer.Option("--fixture", help="Use the Treasury 10Y and FRED SOFR samples.")
     ] = False,
     offline: Annotated[
         bool, typer.Option("--offline", help="Keep fixture objects in memory.")
@@ -87,12 +101,13 @@ def schedule_run(
     if not fixture and not settings.r2_staging_accepted:
         typer.echo("Live scheduling requires ASSET_DATA_R2_STAGING_ACCEPTED=true", err=True)
         raise typer.Exit(EXIT_CONFIG)
-    schedules = load_schedules(settings.config_root / "schedules.yaml")
+    schedules = _schedules(settings)
     prefix = "fixtures/schedule" if fixture else ""
     if fixture:
-        schedules = [item for item in schedules if item.key == "ecb/series_observations/FX_EURUSD"]
-        if len(schedules) != 1:
-            typer.echo("ECB fixture schedule is missing", err=True)
+        fixture_streams = {f"us_treasury/{CURVE}/RATE_US_TSY_10Y", f"fred/{FUNDING}/RATE_US_SOFR"}
+        schedules = [item for item in schedules if item.key in fixture_streams]
+        if len(schedules) != len(fixture_streams):
+            typer.echo("Treasury 10Y and FRED SOFR fixture schedules are required", err=True)
             raise typer.Exit(EXIT_CONFIG)
     store: ObjectStore
     try:

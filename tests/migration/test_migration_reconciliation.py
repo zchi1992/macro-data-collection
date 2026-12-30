@@ -3,6 +3,14 @@ import pytest
 pytestmark = pytest.mark.integration
 
 
+@pytest.mark.parametrize("legacy_snapshot", ["snapshot_midnight"], indirect=True)
+def test_snapshot_crossing_midnight_cannot_be_published_early(migration, legacy_snapshot):
+    engine, root, _ = legacy_snapshot
+    report = migration.migrate(engine, root, None)
+    assert any("visibility date" in message for message in report.discrepancies)
+    assert not report.releases
+
+
 @pytest.mark.parametrize("legacy_snapshot", ["warning_current"], indirect=True)
 def test_quality_filter_keeps_point_in_time_disagreements_blocking(
     migration, legacy_snapshot, staging
@@ -16,7 +24,7 @@ def test_quality_filter_keeps_point_in_time_disagreements_blocking(
     assert failed[0]["expected"][0]["quality_status"] == "valid"
     assert failed[0]["actual"][0]["quality_status"] == "warning"
     with pytest.raises(FileNotFoundError):
-        store.get("catalog/series_observations/latest.json")
+        store.get("catalog/us_overnight_rates/latest.json")
 
 
 @pytest.mark.parametrize("legacy_snapshot", ["quarantined_current"], indirect=True)
@@ -25,11 +33,11 @@ def test_resurrecting_an_older_value_blocks_staging(migration, legacy_snapshot, 
     _, _, store = staging
     report = migration.migrate(engine, root, store)
     assert report.exit_code != 0
-    stats = report.datasets["series_observations"]
+    stats = report.datasets["us_overnight_rates"]
     assert stats["staged_versions"] == 1
     assert stats["current"] == {"sql_rows": 0, "staged_rows": 1, "mismatches": 1}
     with pytest.raises(FileNotFoundError):
-        store.get("catalog/series_observations/latest.json")
+        store.get("catalog/us_overnight_rates/latest.json")
 
 
 @pytest.mark.parametrize("legacy_snapshot", ["sixth_key_out_of_order"], indirect=True)
@@ -38,18 +46,20 @@ def test_unsampled_current_and_revision_drift_blocks_staging(migration, legacy_s
     _, _, store = staging
     report = migration.migrate(engine, root, store)
     assert report.exit_code != 0
-    stats = report.datasets["series_observations"]
+    stats = report.datasets["us_overnight_rates"]
     assert stats["versions"] == stats["staged_versions"] == 12
     assert stats["business_keys"] == stats["staged_business_keys"] == 6
     assert all(sample["match"] and sample["day"] != "2026-06-06" for sample in report.samples)
     assert stats["current"]["mismatches"] == 1
     assert stats["versions_by_key"]["mismatches"] == 2
-    bars = report.datasets["market_bars"]
-    assert bars["versions_by_key"] == {"sql_rows": 2, "staged_rows": 2, "mismatches": 0}
-    assert bars["current"] == {"sql_rows": 1, "staged_rows": 1, "mismatches": 0}
+    curve = report.datasets["us_treasury_par_yield_curve"]
+    assert curve["versions_by_key"] == {"sql_rows": 5, "staged_rows": 5, "mismatches": 0}
+    assert curve["current"] == {"sql_rows": 5, "staged_rows": 5, "mismatches": 0}
+    with pytest.raises(FileNotFoundError):
+        store.get("catalog/us_treasury_par_yield_curve/latest.json")
     assert any("2026-06-06" in detail for detail in report.discrepancies)
     with pytest.raises(FileNotFoundError):
-        store.get("catalog/series_observations/latest.json")
+        store.get("catalog/us_overnight_rates/latest.json")
 
 
 @pytest.mark.parametrize("legacy_snapshot", ["out_of_order"], indirect=True)
@@ -60,18 +70,18 @@ def test_different_current_values_block_staging_pointer(migration, legacy_snapsh
     assert report.exit_code != 0
     assert any(q["kind"] == "current" and not q["match"] for q in report.samples)
     with pytest.raises(FileNotFoundError):
-        store.get("catalog/series_observations/latest.json")
+        store.get("catalog/us_overnight_rates/latest.json")
 
 
 @pytest.mark.parametrize("legacy_snapshot", ["ordinary_fred"], indirect=True)
-def test_ordinary_fred_request_cannot_prove_official_sp500_vintage(
+def test_ordinary_fred_request_cannot_prove_official_sofr_vintage(
     migration, legacy_snapshot, staging
 ):
     engine, root, raw_key = legacy_snapshot
     _, _, store = staging
     report = migration.migrate(engine, root, store)
     assert report.exit_code != 0
-    assert any("ALFRED" in message and "SP500" in message for message in report.discrepancies)
+    assert any("ALFRED" in message and "SOFR" in message for message in report.discrepancies)
     assert not report.releases
     assert store.get(raw_key).body == b"fixture response"
 
@@ -79,7 +89,7 @@ def test_ordinary_fred_request_cannot_prove_official_sp500_vintage(
 def test_missing_raw_object_blocks_cutover(migration, legacy_snapshot, staging):
     engine, root, missing_key = legacy_snapshot
     s3, bucket, store = staging
-    production = "catalog/series_observations/latest.json"
+    production = "catalog/us_overnight_rates/latest.json"
     s3.put_object(Bucket=bucket, Key=production, Body=b"previous release")
     assert migration.migrate(engine, root, store).exit_code == 0
     s3.delete_object(Bucket=bucket, Key=f"staging/fixture/{missing_key}")
@@ -99,7 +109,7 @@ def test_dry_run_detects_missing_local_archive(migration, legacy_snapshot, tmp_p
 def test_cli_rejects_production_prefix(migration, monkeypatch, tmp_path):
     monkeypatch.setattr(
         "sys.argv",
-        ["migrate", "--raw-root", str(tmp_path), "--staging-prefix", "catalog/market_bars"],
+        ["migrate", "--raw-root", str(tmp_path), "--staging-prefix", "catalog/us_overnight_rates"],
     )
     with pytest.raises(SystemExit) as exc:
         migration.main()
@@ -129,8 +139,20 @@ def test_corrupt_local_raw_is_not_published(migration, legacy_snapshot, staging,
     assert report.exit_code != 0
     assert any(raw_key in item for item in report.discrepancies)
     assert (
-        s3.list_objects_v2(Bucket=bucket, Prefix="staging/fixture/catalog/series_observations/")[
+        s3.list_objects_v2(Bucket=bucket, Prefix="staging/fixture/catalog/us_overnight_rates/")[
             "KeyCount"
         ]
         == 0
     )
+
+
+@pytest.mark.parametrize("legacy_snapshot", ["bad_bar_reference"], indirect=True)
+def test_wrong_archive_only_raw_source_blocks_rates_publication(
+    migration, legacy_snapshot, staging
+):
+    engine, root, _ = legacy_snapshot
+    _, _, store = staging
+    report = migration.migrate(engine, root, store)
+    assert report.exit_code != 0
+    assert any("Raw source mismatch" in message for message in report.discrepancies)
+    assert not report.releases

@@ -13,6 +13,7 @@ from sqlalchemy.engine import make_url
 
 from asset_data.domain import (
     MarketBar,
+    QualityFlag,
     QualityStatus,
     RawResponse,
     SeriesObservation,
@@ -67,7 +68,10 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
             )
             connection.execute(
                 update(provider_symbols)
-                .where(provider_symbols.c.instrument_id == "CREDIT_US_IG_OAS")
+                .where(
+                    provider_symbols.c.instrument_id == "RATE_US_SOFR",
+                    provider_symbols.c.provider_id == "fred",
+                )
                 .values(priority=9)
             )
         fetched_at = datetime(2026, 7, 15, tzinfo=UTC)
@@ -81,26 +85,15 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
                 {"body": '{"numeric":1.12345678901234567890123456789}', "run_id": run_id},
             )
         root = tmp_path_factory.mktemp("restored-raw")
-        payload_id = uuid4()
         scenario = getattr(request, "param", "")
-        sp500 = scenario in {"ordinary_fred", "sp500_snapshot"}
-        snapshot = scenario == "sp500_snapshot"
-        symbol = "SP500" if sp500 else "BAMLC0A0CM"
+        sp500 = scenario == "sp500_snapshot"
+        symbol = "SP500" if sp500 else "SOFR"
         params = {"series_id": symbol, "file_type": "json"}
-        if not sp500:
+        if not sp500 and scenario != "ordinary_fred":
             params.update(realtime_start="1776-07-04", realtime_end="9999-12-31", output_type=1)
-        raw = RawResponse(
-            provider_id="fred",
-            dataset="series_observations",
-            request_params=params,
-            fetched_at=fetched_at,
-            content=b"fixture response",
-            http_status=200,
-        )
-        stored = LocalRawStore(root).put(payload_id, raw)
         records = [
             SeriesObservation(
-                instrument_id="EQ_US_SP500" if sp500 else "CREDIT_US_IG_OAS",
+                instrument_id="EQ_US_SP500" if sp500 else "RATE_US_SOFR",
                 provider_id="fred",
                 provider_symbol=symbol,
                 observation_date=date(2026, 6, 30),
@@ -108,9 +101,9 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
                 unit="unknown" if sp500 else "percent",
                 frequency="daily",
                 available_at=datetime(2026, 7, day, tzinfo=UTC),
-                provider_vintage_date=None if snapshot else date(2026, 7, day),
+                provider_vintage_date=None if sp500 else date(2026, 7, day),
                 vintage_source=VintageSource.INGESTION_SNAPSHOT
-                if snapshot
+                if sp500
                 else VintageSource.PROVIDER,
             )
             for day, value in [(1, "1.00"), (15, "1.05")]
@@ -121,6 +114,9 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
             first, latest = records
             warning = latest if scenario == "warning_current" else first
             warning.quality_status = QualityStatus.WARNING
+            warning.quality_flags = [
+                QualityFlag(rule_id="large_move", severity="warning", message="Fixture warning")
+            ]
             records = [
                 first,
                 first.model_copy(
@@ -150,46 +146,111 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
                 for record in (reversed(records) if observation_day == 6 else records)
             ]
         with repo.transaction() as connection:
-            repo.save_payload_manifest(
-                connection,
-                payload_id=payload_id,
-                run_id=run_id,
-                provider_id="fred",
-                dataset=raw.dataset,
-                request_params=params,
-                http_status=200,
-                fetched_at=fetched_at,
-                observation_start=None,
-                observation_end=None,
-                stored=stored,
-                record_count=len(records),
-                parser_version="fixture",
-            )
-            repo.upsert_series_observations(connection, payload_id=payload_id, records=records)
-            if scenario in {"sixth_key_out_of_order", "mixed_quality"}:
-                candles_id = uuid4()
-                candles = raw.model_copy(
-                    update={
-                        "provider_id": "coinbase",
-                        "dataset": "candles",
-                        "content": b"fixture candles",
-                    }
+
+            def save_batch(provider, dataset, body, observations, request_params=None):
+                batch_id = uuid4()
+                batch = RawResponse(
+                    provider_id=provider,
+                    dataset=dataset,
+                    request_params=request_params or {},
+                    fetched_at=fetched_at,
+                    content=body,
+                    http_status=200,
                 )
+                stored = LocalRawStore(root).put(batch_id, batch)
                 repo.save_payload_manifest(
                     connection,
-                    payload_id=candles_id,
+                    payload_id=batch_id,
                     run_id=run_id,
-                    provider_id="coinbase",
-                    dataset="candles",
-                    request_params={},
+                    provider_id=provider,
+                    dataset=dataset,
+                    request_params=batch.request_params,
                     http_status=200,
                     fetched_at=fetched_at,
                     observation_start=None,
                     observation_end=None,
                     parser_version="fixture",
-                    stored=LocalRawStore(root).put(candles_id, candles),
-                    record_count=2,
+                    stored=stored,
+                    record_count=len(observations),
                 )
+                upsert = (
+                    repo.upsert_market_bars
+                    if dataset == "candles"
+                    else repo.upsert_series_observations
+                )
+                upsert(connection, payload_id=batch_id, records=observations)
+                return stored
+
+            stored = save_batch("fred", "series_observations", b"fixture response", records, params)
+
+            if scenario == "snapshot_midnight":
+                connection.execute(text("""
+                    UPDATE canonical.series_observations
+                    SET provider_vintage_date = NULL, vintage_source = 'ingestion_snapshot',
+                        ingested_at = '2026-07-15 23:59:59+00',
+                        valid_from = '2026-07-16 00:00:01+00'
+                    WHERE version_no = 2
+                """))
+
+            def snapshot(instrument, provider, symbol, value):
+                return SeriesObservation(
+                    instrument_id=instrument,
+                    provider_id=provider,
+                    provider_symbol=symbol,
+                    observation_date=date(2026, 6, 30),
+                    value=Decimal(value),
+                    unit="percent",
+                    frequency="daily",
+                    available_at=fetched_at,
+                    vintage_source=VintageSource.INGESTION_SNAPSHOT,
+                )
+
+            if scenario in {"rates_and_archives", "sixth_key_out_of_order"}:
+                save_batch(
+                    "us_treasury",
+                    "daily_treasury_yield_curve",
+                    b"fixture yields",
+                    [
+                        snapshot(f"RATE_US_TSY_{tenor}", "us_treasury", code, value)
+                        for tenor, code, value in [
+                            ("3M", "BC_3MONTH", "3.70"),
+                            ("2Y", "BC_2YEAR", "3.90"),
+                            ("5Y", "BC_5YEAR", "4.10"),
+                            ("10Y", "BC_10YEAR", "4.25"),
+                            ("30Y", "BC_30YEAR", "4.80"),
+                        ]
+                    ],
+                )
+            if scenario == "rates_and_archives":
+                # A stale local mapping is evidence to archive, not source admission.
+                connection.execute(
+                    update(provider_symbols)
+                    .where(provider_symbols.c.instrument_id == "EQ_US_SP500")
+                    .values(transform_json={"dataset_id": "us_overnight_rates", "version": 1})
+                )
+                save_batch(
+                    "ny_fed",
+                    "reference_rates",
+                    b"fixture NY Fed",
+                    [snapshot("RATE_US_SOFR", "ny_fed", "525", "1.06")],
+                )
+                # This legacy equity series has no verifiable vintage or approved unit.
+                save_batch(
+                    "fred",
+                    "series_observations",
+                    b"fixture index",
+                    [
+                        records[0].model_copy(
+                            update={
+                                "instrument_id": "EQ_US_SP500",
+                                "provider_symbol": "SP500",
+                                "unit": "unknown",
+                            }
+                        )
+                    ],
+                    {"series_id": "SP500"},
+                )
+            if scenario in {"rates_and_archives", "mixed_quality", "bad_bar_reference"}:
                 bars = [
                     MarketBar(
                         instrument_id="CRYPTO_BTCUSD",
@@ -209,7 +270,8 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
                 ]
                 if scenario == "mixed_quality":
                     bars[0].quality_status = QualityStatus.QUARANTINED
-                repo.upsert_market_bars(connection, payload_id=candles_id, records=bars)
+                provider = "fred" if scenario == "bad_bar_reference" else "coinbase"
+                save_batch(provider, "candles", b"fixture candles", bars)
         yield (
             engine,
             root,

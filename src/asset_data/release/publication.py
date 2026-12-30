@@ -5,7 +5,7 @@ from typing import Any
 from uuid import uuid4
 
 from asset_data.metadata.manifests import CaptureFile, DatasetRelease, SourceOutcome
-from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import SourceReferences
 from asset_data.release.references import reference_key
 from asset_data.storage.object_store import ObjectStore
@@ -14,7 +14,7 @@ from asset_data.storage.parquet import write_partitions
 
 def build_release(
     store: ObjectStore,
-    contract: DatasetContract,
+    contract: DatasetDefinition,
     references: SourceReferences,
     previous: DatasetRelease | None,
     *,

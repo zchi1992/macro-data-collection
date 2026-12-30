@@ -11,14 +11,14 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from asset_data.metadata.manifests import Layout, ParquetFile
-from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import SourceReferences
 from asset_data.storage.object_store import DigestMismatch, ObjectStore, key_segment
 from asset_data.storage.writes import write_immutable
 from asset_data.validate.contracts import validate_record
 
 
-def _schema(contract: DatasetContract) -> pa.Schema:
+def _schema(contract: DatasetDefinition) -> pa.Schema:
     types = {
         "string": pa.string(),
         "date": pa.date32(),
@@ -31,7 +31,7 @@ def _schema(contract: DatasetContract) -> pa.Schema:
     return pa.schema(
         [
             pa.field(name, types[field.type], nullable=field.nullable)
-            for name, field in contract.fields.items()
+            for name, field in contract.storage_fields.items()
         ]
     )
 
@@ -45,7 +45,7 @@ def _partition(layout: Layout, day: date) -> dict[str, str]:
     return values
 
 
-def _file_key(contract: DatasetContract, partition: dict[str, str], digest: str) -> str:
+def _file_key(contract: DatasetDefinition, partition: dict[str, str], digest: str) -> str:
     parts = [f"{key}={value}" for key, value in partition.items()]
     return "/".join(
         [
@@ -60,7 +60,7 @@ def _file_key(contract: DatasetContract, partition: dict[str, str], digest: str)
 
 def write_partitions(
     store: ObjectStore,
-    contract: DatasetContract,
+    contract: DatasetDefinition,
     records: Iterable[Mapping[str, object]],
     *,
     registry: SourceReferences | None = None,
@@ -116,7 +116,7 @@ def read_records(
 
 def verify_file(
     store: ObjectStore,
-    contract: DatasetContract,
+    contract: DatasetDefinition,
     file: ParquetFile,
     *,
     registry: SourceReferences | None = None,

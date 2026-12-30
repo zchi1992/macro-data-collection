@@ -1,35 +1,30 @@
-"""Discover and resolve dataset contracts independently of source reference data."""
+"""Resolve versioned business datasets without loading the instrument inventory."""
 
-import re
-from functools import lru_cache
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, cast
 
 import yaml
 
-from asset_data.metadata.datasets.markets import MARKETS
-from asset_data.metadata.datasets.rates import RATES
-from asset_data.metadata.models import DatasetContract, FieldSpec, default_config_root
+from asset_data.metadata.models import DatasetDefinition, default_config_root
 
-DOMAIN_VIEWS = MappingProxyType({**RATES, **MARKETS})
+CURVE = "us_treasury_par_yield_curve"
+FUNDING = "us_overnight_rates"
 
 
 class DatasetRegistry:
     def __init__(self, config_root: Path | None = None) -> None:
         self.root = (config_root or default_config_root()).resolve()
+        self._definitions = _definitions(self.root)
 
     def list_datasets(self) -> tuple[str, ...]:
-        names = {
-            path.parent.name
-            for path in (self.root / "contracts").glob("*/v*.yaml")
-            if re.fullmatch(r"v[1-9][0-9]*", path.stem)
-            and re.fullmatch(r"[a-z][a-z0-9_]*", path.parent.name)
-        }
-        return tuple(sorted(names))
+        return tuple(sorted({name for name, _ in self._definitions}))
 
-    def get_dataset(self, dataset_id: str, version: int) -> DatasetContract:
-        return load_contract(dataset_id, version, config_root=self.root)
+    def get_dataset(self, dataset_id: str, version: int | None = None) -> DatasetDefinition:
+        if version is None:
+            version = max((v for name, v in self._definitions if name == dataset_id), default=0)
+        if type(version) is not int or (dataset_id, version) not in self._definitions:
+            raise ValueError(f"No admitted dataset for {dataset_id} v{version}")
+        return self._definitions[dataset_id, version].model_copy(deep=True)
 
 
 def _document(path: Path) -> dict[str, Any]:
@@ -39,46 +34,25 @@ def _document(path: Path) -> dict[str, Any]:
     return cast(dict[str, Any], data)
 
 
-@lru_cache(maxsize=16)
-def _shared_fields(root: Path) -> dict[str, Any]:
-    return _document(root / "contracts" / "fields.yaml")
-
-
-def shared_field(name: str) -> dict[str, Any]:
-    """Describe a shared output field introduced by a domain view."""
-    field = _shared_fields(default_config_root())[name]
-    return FieldSpec.model_validate(field).model_dump()
-
-
-def load_contract(
-    dataset_id: str, version: int, *, config_root: Path | None = None
-) -> DatasetContract:
-    """Load the specifically requested revision, including from an installed wheel."""
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", dataset_id) or type(version) is not int or version < 1:
-        raise ValueError("Invalid contract identifier or version")
-    root = (config_root or default_config_root()).resolve()
-    return _load_contract(root, dataset_id, version).model_copy(deep=True)
-
-
-@lru_cache(maxsize=64)
-def _load_contract(root: Path, dataset_id: str, version: int) -> DatasetContract:
-    path = root / "contracts" / dataset_id / f"v{version}.yaml"
-    if not path.is_file():
-        raise ValueError(f"No admitted contract for {dataset_id} v{version}")
-    document = _document(path)
-    fields: dict[str, Any] = document["fields"]
-    shared: dict[str, Any] | None = None
-    for name, spec in fields.items():
-        if isinstance(spec, dict) and "ref" in spec:
-            if len(cast(dict[str, Any], spec)) != 1 or not isinstance(spec["ref"], str):
-                raise ValueError(f"Invalid field reference for {name} in {path}")
-            if shared is None:
-                shared = _shared_fields(root)
-            ref = spec["ref"]
-            if ref not in shared:
-                raise ValueError(f"Unknown shared field {ref} in {path}")
-            fields[name] = shared[ref]
-    contract = DatasetContract.model_validate(document | {"config_root": root})
-    if (contract.dataset_id, contract.version) != (dataset_id, version):
-        raise ValueError(f"Contract identity disagrees with {path}")
-    return contract
+def _definitions(root: Path) -> dict[tuple[str, int], DatasetDefinition]:
+    shared = _document(root / "fields.yaml")
+    result: dict[tuple[str, int], DatasetDefinition] = {}
+    for path in sorted((root / "datasets").rglob("*.yaml")):
+        document = _document(path)
+        if not isinstance(document.get("fields"), dict):
+            raise ValueError(f"Expected a fields mapping in {path}")
+        fields: dict[str, Any] = document["fields"]
+        for name, spec in fields.items():
+            if isinstance(spec, dict) and "ref" in spec:
+                if len(cast(dict[str, Any], spec)) != 1 or not isinstance(spec["ref"], str):
+                    raise ValueError(f"Invalid field reference for {name} in {path}")
+                ref = spec["ref"]
+                if ref not in shared:
+                    raise ValueError(f"Unknown shared field {ref} in {path}")
+                fields[name] = shared[ref]
+        definition = DatasetDefinition.model_validate(document | {"config_root": root})
+        key = definition.dataset_id, definition.version
+        if key in result:
+            raise ValueError(f"Duplicate dataset definition {key} at {path}")
+        result[key] = definition
+    return result

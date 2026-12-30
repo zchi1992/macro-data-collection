@@ -11,7 +11,7 @@ def test_old_client_forwards_object_store_reads_and_warns():
         client = AssetDataClient(MemoryObjectStore())
     assert isinstance(client, QuantDataClient)
     with pytest.raises(FileNotFoundError):
-        client.get_latest_market()
+        client.get_dataset("us_overnight_rates")
 
 
 def test_old_client_keeps_explicit_database_engine_during_rollback():

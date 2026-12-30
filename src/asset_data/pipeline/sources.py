@@ -120,8 +120,8 @@ def _approved_mapping(
     ):
         raise ValueError("Disabled provider or instrument")
     if (
-        mapping.transform_json.get("contract_id"),
-        mapping.transform_json.get("contract_version"),
+        mapping.transform_json.get("dataset_id"),
+        mapping.transform_json.get("version"),
     ) != (dataset_id, contract_version):
         raise ValueError("Provider feed does not have an approved mapping to this contract")
     return mapping

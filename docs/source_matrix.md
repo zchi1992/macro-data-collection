@@ -2,12 +2,12 @@
 
 Use [coverage](#data-coverage-and-availability) to find an instrument and its source.
 The [provider table](#data-providers) lists access requirements, costs and links to provider terms.
-The [contract mappings](#dataset-to-contract-mapping) explain how the platform represents each record.
+The [dataset mappings](#dataset-mapping) explain how the platform represents each record.
 
 ## Data Providers
 
 The five API sources with verified instruments are U.S. Treasury, NY Fed, FRED, ECB and Coinbase.
-Wind supports manual file imports only. The last three entries describe disabled sources.
+Wind file parsing is exercised only with synthetic samples. The last three entries describe disabled sources.
 
 ### Access Requirements and Provider Terms
 
@@ -53,39 +53,33 @@ availability timestamps, missing values and revision rules against the source de
 | Finding | Decision |
 |---|---|
 | A new instrument fits the model and follows the same rules | Add the corresponding domain reference data and reuse the contract. |
-| Another provider reports the same measure on a compatible basis | Map the provider symbol to the existing instrument and record the contract ID and version. |
-| A source corrects a value without changing its definition | Keep the contract version and append a data revision. An identical repeat preserves the first known availability. |
-| A source adds an optional field | Test old files and readers before accepting a compatible extension. |
-| The business key, unit or time meaning differs | Review whether a different mapping, contract version or separate dataset is required. |
+| Another provider reports the same measure on a compatible basis | Map the provider code to the existing instrument and record the dataset ID and definition version. |
+| A source corrects a value without changing its definition | Keep the definition version and append a data revision. An identical repeat preserves the first known availability. |
+| A source adds an optional field | Keep it in the raw archive. Increment the definition version if the field enters the published dataset. |
+| The business key, unit or time meaning differs | Review whether a different mapping, definition version or separate dataset is required. |
 | The sample or definitions cannot establish compatibility | Keep permitted raw evidence and block standard publication until the mapping is reviewed. |
 
 See the [architecture invariants](architecture.md#architecture-invariants) for dataset
 boundaries and the [schema guide](database_schema.md#versioned-file-contracts) for business keys
 and time conventions.
 
-### Dataset-to-Contract Mapping
+### Dataset mapping
 
-The [migration mappings](../config/instruments.yaml) identify each existing feed and symbol.
-New listings and bond issues belong in domain reference datasets. The dataset registry
-only needs an entry for each dataset definition and contract version.
-For mapped records, `transform_json.contract_id` and `transform_json.contract_version` select
-the internal contract. The two contracts in use are
-[`series_observations/v1`](../config/contracts/series_observations/v1.yaml) and
-[`market_bars/v1`](../config/contracts/market_bars/v1.yaml).
+Only the feeds below publish to the first R2 edition. The
+[source mappings](../config/instruments.yaml) select a definition using
+`transform_json.dataset_id` and `transform_json.version`. Other instruments
+remain in the legacy collector inventory and in the lossless migration archive.
 
-| Provider and source data | Record family | Target contract | Mapping rationale and sample |
-|---|---|---|---|
-| ECB EXR | Scalar observations | `series_observations/v1` | One business-day reference rate per currency pair. Check the [EXR key](../tests/fixtures/ecb_exr.csv), frequency and USD-per-EUR direction independently of the value. Keep corrections. |
-| NY Fed SOFR | Scalar observations | `series_observations/v1` | One rate in percent per effective business date. Select SOFR from the [reference rates](../tests/fixtures/ny_fed_rates.json), exclude EFFR and retain the revision flag and first capture. |
-| FRED SOFR, credit spreads and WTI spot | Scalar observations | `series_observations/v1` | One value per series and observation date in its registered unit. Preserve [missing values and ALFRED vintage dates](../tests/fixtures/fred_observations.json) and use each feed's configured lookback. |
-| FRED S&P 500 | Scalar observations | `series_observations/v1` | The [synthetic close-only sample](../tests/fixtures/fred_index_close.json) supplies one daily price-index level in points. Leave adjusted values null. |
-| U.S. Treasury par yields | Curves and cross sections | `series_observations/v1` | Each registered series identifies one curve and tenor. Keep both dimensions and corrections. The [yield curve](../tests/fixtures/treasury_yield_curve.xml) can supply up to five registered points per business day. Omit missing tenors. |
-| Coinbase Exchange candles | Interval market data | `market_bars/v1` | One closed UTC daily interval per product and venue. [Candles](../tests/fixtures/coinbase_candles.json) contain open, high, low, close and volume in base units. Preserve gaps and check recent intervals for revisions. |
+| Provider | Dataset | Mapping and sample |
+|---|---|---|
+| US Treasury | [Treasury par yield curve](../config/datasets/rates/us/treasury_yield_curve.yaml) | Read 3M, 2Y, 5Y, 10Y and 30Y from the [daily curve](../tests/fixtures/treasury_yield_curve.xml). Keep percent units and omit missing points. |
+| NY Fed | [Overnight funding rates](../config/datasets/rates/us/overnight_rates.yaml) | Select SOFR from the [reference rates](../tests/fixtures/ny_fed_rates.json) by effective date. Retain the revision indicator. |
+| FRED | [Overnight funding rates](../config/datasets/rates/us/overnight_rates.yaml) | Use SOFR as a backup. Preserve [gaps and ALFRED vintage dates](../tests/fixtures/fred_observations.json). |
 
-The [Wind import example](../config/import_mappings/wind.yaml) maps synthetic `EURUSD.FX` rows
-to `series_observations/v1` for manual tests only. The supplied mapping has both authorization
-and admission disabled. See [contract tests](../tests/unit/test_dataset_contracts.py) for checks
-on source dimensions, missing values and corrections.
+For comparison, the corresponding FRED constant maturity codes are `DGS3MO`,
+`DGS2`, `DGS5`, `DGS10` and `DGS30`. These feeds are outside the active schedule.
+The [Wind example](../config/import_mappings/wind.yaml) is a disabled synthetic
+mapping used to test file parsing. No Wind feed is admitted.
 
 ## Data Coverage and Availability
 
@@ -105,7 +99,7 @@ symbol, coverage or schedule has yet to be confirmed.
 | `credential_required` | The access method has been checked and requires an account or credential to run. |
 | `pending` | Source identity, meaning, access or rights remain unresolved. The instrument stays outside default production reads. |
 
-Listing a source here does not enable collection. The [contract mappings](#dataset-to-contract-mapping)
+Listing a source here does not enable collection. The [dataset mappings](#dataset-mapping)
 and [provider terms](#data-providers) are listed separately from verification status.
 
 ### Equity Indices

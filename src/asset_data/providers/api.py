@@ -80,7 +80,7 @@ def fetch_responses(
     client = ResilientHttpClient(
         timeout_seconds=settings.http_timeout_seconds,
         attempts=settings.max_http_attempts,
-        transport=fixture_transport(mapping) if fixture_time else transport,
+        transport=fixture_transport(mapping, fixture_time) if fixture_time else transport,
         on_response=capture,
     )
     try:

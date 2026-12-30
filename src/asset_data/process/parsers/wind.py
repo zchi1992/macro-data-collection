@@ -51,8 +51,8 @@ def parse_file(
         expected = registry.mapping_for(instrument.instrument_id, "wind")
         if (
             symbol != expected.provider_symbol
-            or expected.transform_json.get("contract_id") != mapping.dataset_id
-            or expected.transform_json.get("contract_version") != mapping.contract_version
+            or expected.transform_json.get("dataset_id") != mapping.dataset_id
+            or expected.transform_json.get("version") != mapping.contract_version
             or fields["unit"] != instrument.unit
             or mapping.frequency != instrument.frequency
         ):

@@ -6,7 +6,7 @@ This file combines shared bot PR guidance with the workflows installed in this r
 | --- | --- | --- | --- |
 | [CI](../../../.github/workflows/ci.yml) | Push and pull request | Python 3.13 and PostgreSQL 18. Check frozen dependencies, the lockfile, workflow YAML, Markdown links and template parity. Run Ruff, Pyright, the database upgrade, registry sync and pytest. | Read-only repository token and disposable test database |
 | [Bot PR](../../../.github/workflows/bot-pull-request.yml) | Manual dispatch on `main` | Open or locate a pull request from a same-repository `agent/` branch to `main`. | Repository-scoped GitHub App token |
-| [Staging collection](../../../.github/workflows/collect-data.yml) | Hourly UTC and manual dispatch | Run the scheduler on the ECB fixture by default. Live mode executes due jobs. One publisher runs at a time with a 25-minute timeout. | Read-only repository token, staging bucket writer, live FRED key |
+| [Staging collection](../../../.github/workflows/collect-data.yml) | Hourly UTC and manual dispatch | Run the scheduler on Treasury and FRED fixtures by default. Live mode executes due jobs. One publisher runs at a time with a 25-minute timeout. | Read-only repository token, staging bucket writer, live FRED key |
 
 The bot workflow comes from [coding-agent-configs/templates/github/bot-pull-request.yml](https://github.com/zchi1992/coding-agent-configs/blob/main/templates/github/bot-pull-request.yml). CI compares it with the [installed reference copy](../templates/github/bot-pull-request.yml). CI also compares the [repository PR template](../../../.github/PULL_REQUEST_TEMPLATE.md) with its [shared copy](../templates/github/PULL_REQUEST.md). Templates under `.agent/shared/templates/` are inert.
 
@@ -16,14 +16,14 @@ Create the `r2-staging` environment under Settings → Environments. Set environ
 variables `ASSET_DATA_R2_ENDPOINT_URL` and `ASSET_DATA_R2_BUCKET`, and environment
 secrets `ASSET_DATA_R2_ACCESS_KEY_ID` and `ASSET_DATA_R2_SECRET_ACCESS_KEY`.
 Scope the writer to the private staging bucket. The fixture reads the checked-in
-ECB response and requires no provider credentials. The FRED adapter uses
+Treasury and FRED responses and requires no provider credentials. The FRED adapter uses
 `ASSET_DATA_FRED_API_KEY` when live collection is authorized.
 
 After the workflow reaches the default branch, enable Actions, select **Staging
 collection → Run workflow**, and inspect the summary for the bucket, full object
 key and status counts. Read the reported JSON with staging reader credentials.
-The first run publishes the July 1 ECB release under `fixtures/schedule/`.
-Hourly replays of that date record a skipped checkpoint and a fresh run report.
+The first run publishes a July 1 Treasury point and the June 30 SOFR observation under `fixtures/schedule/`.
+Hourly replays of that date record skipped checkpoints and a fresh run report.
 If publication was interrupted after the pointer advanced, a replay looks up
 the stable task key in the published release history and repairs the checkpoint.
 

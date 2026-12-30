@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 
@@ -19,7 +20,20 @@ def test_government_securities_holidays_are_closed_for_treasury_and_sofr(stamp: 
     jobs = plan_due_jobs(datetime.fromisoformat(stamp), schedule, ScheduleState()).jobs
     assert all(job.status == "skipped" for job in jobs if job.provider_id == "us_treasury")
     assert all(job.status == "waiting" for job in jobs if job.provider_id == "ny_fed")
-    assert any(job.status == "due" and job.instrument_id == "EQ_US_SP500" for job in jobs)
+    assert all(job.status == "waiting" for job in jobs if job.provider_id == "fred")
+
+
+def test_schedule_must_match_the_admitted_dataset(tmp_path: Path) -> None:
+    config = copytree("config", tmp_path / "config")
+    path = config / "schedules.yaml"
+    path.write_text(
+        "policies: {}\n"
+        "streams:\n"
+        "  - schedule: {provider_id: fred, dataset_id: us_treasury_par_yield_curve}\n"
+        "    instruments: [RATE_US_SOFR]\n"
+    )
+    with pytest.raises(ValueError, match="RATE_US_SOFR"):
+        load_schedules(path)
 
 
 @pytest.mark.parametrize(

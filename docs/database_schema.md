@@ -2,36 +2,34 @@
 
 ## Versioned file contracts
 
-The field and nullability definitions for published datasets are maintained once under
-`config/contracts/`. A field can reference a shared definition in `fields.yaml`.
-New release manifests embed the resolved fields and pin the source mappings.
-See the [dataset dictionary](datasets/index.md) for query-time projections.
-The schema below describes the legacy PostgreSQL source for migration.
-A release manifest identifies the exact file contract version and partition layout.
+Each file in [the rates directory](../config/datasets/rates/us) defines one
+business dataset. References to [shared fields](../config/fields.yaml) expand
+before validation. Public columns, keys and units appear in the
+[generated dictionary](datasets/index.md). The Treasury key is observation
+date and tenor. SOFR uses observation date and instrument ID. Storage also
+distinguishes providers, official vintages and capture times.
 
-Dataset views expose `provider` and `provider_code` for the source and its
-instrument identifier. The v1 files and legacy history APIs keep `provider_id`
-and `provider_symbol`. The legacy API's `provider` column holds the display name.
+The definition's positive integer `version` selects a schema with the dataset ID.
+The writer stores files under `standard/<dataset_id>/schema=v<version>/`.
+A manifest stores the resolved definition in `contract_snapshot` and records its
+version in `contract_version`. The pointer records the same value in `schema_version`.
+A daily update or correction creates a release under the same definition.
+A change to keys, columns, field types, nullability, units or business meaning
+requires a new definition version. Validate and rebuild the history under a
+fresh prefix before switching readers. The collector rejects mixed versions.
+Earlier releases remain readable at their original prefix with their pinned
+definition. Generic pre-refactor staging files require their original reader.
 
-Physical v1 records retain `available_at` and `vintage_source` for historical
-selection, plus `quality_status` and detailed flags for validation and replay.
-Views expose only the warning rule IDs in `quality_flags`. For bars, the view
-derives `observation_date` and `observation_time` from the UTC interval start.
-Date-only series have no observation time. The optional `release_at` requires
-an explicit source timestamp.
+Both files store public fields directly, including `provider`, `provider_code`
+and a list of distinct warning IDs in `quality_flags`. Detailed findings stay
+in run reports. A historical warning without rule IDs uses `legacy_warning`.
+Two internal columns preserve revision evidence, `provider_vintage_date` and
+`revision_number`. A verified ALFRED vintage establishes daily availability.
+Other versions first become visible on capture. A correction to the same
+official vintage also becomes visible on capture. Only a provider timestamp
+can populate `release_at`. Decimal rates have precision 38 and scale 12.
 
-In `series_observations/v1` the logical key is instrument, provider and observation date.
-The Treasury mapping writes both `curve_id` and `tenor`; missing tenors have no row.
-In `market_bars/v1` the key is instrument, provider, venue, interval and UTC start.
-Each product has one approved spot-price basis. An additional adjustment methodology needs its
-own admission and key decision.
-
-Dates denote source observation or session dates. Timestamps are UTC. Decimal measures have
-precision 38 and scale 12 in Parquet. For snapshot-only data, the earliest observed availability
-of a version is its first capture. Official ALFRED vintages have a date, represented at UTC
-midnight for daily cutoff queries; exact intraday publication time is unknown. Repeated identical
-content preserves its first availability. A correction appends a version. Source and quality
-metadata remain available alongside the measures.
+The following schemas belong to the legacy PostgreSQL service.
 
 ## Schemas
 

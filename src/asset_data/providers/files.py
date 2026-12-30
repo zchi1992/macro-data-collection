@@ -4,7 +4,6 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,7 +16,7 @@ class ImportMapping(BaseModel):
     authorized: bool = False
     admitted: bool = False
     version: str = Field(min_length=1)
-    dataset_id: Literal["series_observations"]
+    dataset_id: str
     contract_version: int
     symbols: dict[str, str] = Field(min_length=1)
     columns: dict[str, str]

@@ -2,8 +2,8 @@
 
 ## Read a private dataset release
 
-Start with the [dataset dictionary](datasets/index.md) for named views, units
-and examples. The example below uses the compatible series history API.
+Start with the [dataset dictionary](datasets/index.md) for datasets, units
+and examples. The example below pins a SOFR release.
 
 Use a bucket-scoped read-only R2 token with the four `ASSET_DATA_R2_*` settings
 from `.env.example`. The Python reader downloads the selected manifest and the
@@ -20,36 +20,32 @@ from quant_data_client import QuantDataClient
 
 # For a rehearsal, use the exact prefix supplied to the migration command.
 store = S3ObjectStore.from_settings(Settings(), prefix="staging/rehearsal-01")
-release = ReleaseReader(store).resolve("series_observations")
+release = ReleaseReader(store).resolve("us_overnight_rates")
 client = QuantDataClient(store, release_id=release.release_id)
-frame = client.get_series_history(
-    ["CREDIT_US_IG_OAS"], date(2026, 6, 1), date(2026, 6, 30),
+frame = client.get_dataset(
+    release.dataset_id, version=1, start=date(2026, 6, 1), end=date(2026, 6, 30),
     vintage=date(2026, 7, 10),
-    columns=["instrument_id", "observation_date", "value", "provider_id", "vintage_source"],
 )
 print(release.dataset_id, release.release_id, frame)
 ```
 
 For a bucket-root deployment, use `QuantDataClient.from_settings(Settings())`
 to follow latest, or supply `release_id=` to repeat a particular release.
-Look up `market_bars` separately for market history. A vintage date asks what
+Pin the Treasury curve independently. A vintage date asks what
 was knowable by the end of that UTC day within the pinned dataset. Official
 vintages carry their source date and availability time. Platform snapshots
 first become visible at ingestion. Reads use the release's source priorities and expose provider and quality columns. A missing value or empty
 period stays missing. A pinned client's `get_freshness()` evaluates age at release
 creation. A client following latest evaluates age at query time.
 
-Original v1 collector and migration releases use their versioned YAML contract
-when the manifest predates embedded schemas. A hand-built manifest without a
-source snapshot cannot reproduce source selection. Rebuild it from the original
-mappings under a new release ID before use.
+The optional `version` argument checks the definition attached to a release.
+Choose the release with `release_id` when constructing the client. A mismatch
+raises an error. A release must include a definition and pinned source mappings.
+Keep older generic staging prefixes paired with their previous client version.
 
-The DataFrame keeps the legacy column order. PostgreSQL-only identifiers
-such as `series_observation_id`, `market_bar_id` and `raw_payload_id` can
-be null in Parquet reads. Consumers joining on those UUIDs can recover the
-exact migrated values and payload relationships from the lossless
-`legacy/canonical.*` and `legacy/raw.payloads` table archives listed in the
-migration report.
+The series history compatibility methods expose SQL-style aliases for admitted
+rates. PostgreSQL UUIDs and all out-of-scope records remain in the archived
+`legacy/` tables. The legacy database client still serves market queries.
 
 The compatibility import `asset_data_client.AssetDataClient` supports existing
 database-URL clients during the transition. The following PostgreSQL procedures

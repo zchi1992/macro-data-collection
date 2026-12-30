@@ -11,7 +11,11 @@ from asset_data.adapters.ecb import EcbAdapter
 from asset_data.adapters.fred import FredAdapter
 from asset_data.adapters.ny_fed import NyFedAdapter
 from asset_data.adapters.treasury import TreasuryAdapter
+from asset_data.metadata.facts import fact_hash
+from asset_data.metadata.registry import DatasetRegistry
+from asset_data.process.normalize import standardize_record
 from asset_data.registry.loader import load_registry
+from asset_data.validate.contracts import validate_record
 
 
 class FixtureClient:
@@ -35,18 +39,14 @@ def fetch(adapter, instrument_id):
 
 
 def test_ecb_mapping_preserves_quote_direction() -> None:
-    from asset_data.contracts import load_contract, standardize_record, validate_record
-
     batch = fetch(EcbAdapter(client=FixtureClient("ecb_exr.csv")), "FX_EURUSD")
-    contract = load_contract("series_observations", 1)
-    row = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
-    assert (row["observation_date"], row["value"], row["unit"]) == (
-        date(2026, 7, 1),
-        Decimal("1.1750"),
-        "USD_per_EUR",
-    )
-    with pytest.raises(ValueError, match="unit"):
-        validate_record(contract, row | {"unit": "EUR_per_USD"})
+    assert batch.records[0].unit == "USD_per_EUR"
+    with pytest.raises(ValueError, match="not admitted"):
+        standardize_record(
+            DatasetRegistry().get_dataset("us_overnight_rates", 1),
+            batch.records[0],
+            ingested_at=batch.raw.fetched_at,
+        )
 
 
 @pytest.mark.parametrize(
@@ -65,13 +65,11 @@ def test_conflicting_ecb_source_dimensions_retain_raw(old, new) -> None:
 
 
 def test_treasury_coordinates_and_missing_tenor() -> None:
-    from asset_data.contracts import load_contract, standardize_record
-
     adapter = TreasuryAdapter(client=FixtureClient("treasury_yield_curve.xml"))
     batch = fetch(adapter, "RATE_US_TSY_10Y")
-    contract = load_contract("series_observations", 1)
+    contract = DatasetRegistry().get_dataset("us_treasury_par_yield_curve", 1)
     row = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
-    assert (row["curve_id"], row["tenor"], row["value"], row["unit"]) == (
+    assert (row["curve_id"], row["tenor"], row["yield_pct"], row["unit"]) == (
         "US_TREASURY_PAR",
         "10Y",
         Decimal("4.25"),
@@ -80,104 +78,60 @@ def test_treasury_coordinates_and_missing_tenor() -> None:
     assert fetch(adapter, "RATE_US_TSY_2Y").records == []
 
 
-def test_coinbase_coordinate_and_compatible_second_instrument() -> None:
-    from asset_data.contracts import load_contract, standardize_record, validate_record
-
-    contract = load_contract("market_bars", 1)
+def test_legacy_candles_are_not_admitted_to_rate_datasets() -> None:
     adapter = CoinbaseAdapter(client=FixtureClient("coinbase_candles.json"))
     for instrument_id in ("CRYPTO_BTCUSD", "CRYPTO_ETHUSD"):
         batch = fetch(adapter, instrument_id)
-        row = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
-        assert (row["open"], row["close"], row["volume"]) == (
-            Decimal("102"),
-            Decimal("108"),
-            Decimal("1234.5"),
-        )
-        assert (row["venue"], row["interval"], row["bar_time_utc"]) == (
-            "coinbase",
-            "1d",
-            datetime(2026, 7, 1, tzinfo=UTC),
-        )
-        with pytest.raises(ValueError):
-            validate_record(contract, row | {"bar_time_utc": datetime(2026, 7, 1, 1, tzinfo=UTC)})
+        assert batch.records[0].close == Decimal("108")
+        with pytest.raises(ValueError, match="rate observations"):
+            standardize_record(
+                DatasetRegistry().get_dataset("us_overnight_rates", 1),
+                batch.records[0],
+                ingested_at=batch.raw.fetched_at,
+            )
 
 
 def test_snapshots_ignore_refetch_time_but_preserve_changed_values() -> None:
-    from asset_data.contracts import fact_hash, load_contract, standardize_record, validate_record
-
     batch = fetch(NyFedAdapter(client=FixtureClient("ny_fed_rates.json")), "RATE_US_SOFR")
-    contract = load_contract("series_observations", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
     first = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
-    assert first["value"] == Decimal("3.68")
+    assert first["rate_pct"] == Decimal("3.68")
     later = batch.raw.fetched_at + timedelta(days=1)
-    repeated = first | {"available_at": later, "ingested_at": later, "value": Decimal("3.680")}
-    correction = repeated | {"value": Decimal("3.69")}
-    history = {fact_hash(contract, r): r["value"] for r in [first, repeated, correction]}
+    repeated = first | {"ingested_at": later, "rate_pct": Decimal("3.680")}
+    correction = repeated | {"rate_pct": Decimal("3.69")}
+    history = {fact_hash(contract, r): r["rate_pct"] for r in [first, repeated, correction]}
     assert list(history.values()) == [Decimal("3.68"), Decimal("3.69")]
-    with pytest.raises(ValueError, match="snapshot"):
-        validate_record(contract, first | {"available_at": first["available_at"] - timedelta(1)})
+    with pytest.raises(ValueError, match="unit"):
+        validate_record(contract, first | {"unit": "basis_points"})
     with pytest.raises(ValueError, match="frequency"):
         validate_record(contract, first | {"frequency": "monthly"})
 
 
 def test_official_fred_vintages_and_incremental_snapshot() -> None:
-    from asset_data.contracts import load_contract, standardize_record
-
     adapter = FredAdapter("test", client=FixtureClient("fred_observations.json"))
-    contract = load_contract("series_observations", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
     batch = fetch(adapter, "RATE_US_SOFR")
     rows = [
         standardize_record(contract, r, ingested_at=batch.raw.fetched_at) for r in batch.records
     ]
     assert [row["provider_vintage_date"] for row in rows] == [date(2026, 7, 1), date(2026, 7, 15)]
-    assert [row["value"] for row in rows] == [Decimal("3.50"), Decimal("3.55")]
+    assert [row["rate_pct"] for row in rows] == [Decimal("3.50"), Decimal("3.55")]
     adapter.include_vintages = False
     batch = fetch(adapter, "RATE_US_SOFR")
     snapshot = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
-    assert snapshot["vintage_source"] == "ingestion_snapshot"
-    assert snapshot["available_at"] == batch.raw.fetched_at
-
-
-def test_close_only_index_preserves_published_price_basis() -> None:
-    from asset_data.contracts import load_contract, standardize_record
-
-    batch = fetch(FredAdapter("test", client=FixtureClient("fred_index_close.json")), "EQ_US_SP500")
-    row = standardize_record(
-        load_contract("series_observations", 1), batch.records[0], ingested_at=batch.raw.fetched_at
-    )
-    assert (row["value"], row["unit"], row["price_basis"], row["adjusted_value"]) == (
-        Decimal("5200.25"),
-        "index_points",
-        "published_price_index",
-        None,
-    )
+    assert snapshot["provider_vintage_date"] is None
+    assert snapshot["ingested_at"] == batch.raw.fetched_at
 
 
 def test_unregistered_contracts_are_rejected() -> None:
-    from asset_data.contracts import load_contract
-
     for dataset_id, version in [("template", 1), ("series_observations", 2), ("../other", 1)]:
         with pytest.raises(ValueError):
-            load_contract(dataset_id, version)
-
-
-def test_completed_candle_cannot_be_available_before_interval_end() -> None:
-    from asset_data.contracts import load_contract, standardize_record
-
-    batch = fetch(CoinbaseAdapter(client=FixtureClient("coinbase_candles.json")), "CRYPTO_BTCUSD")
-    with pytest.raises(ValueError, match="interval end"):
-        standardize_record(
-            load_contract("market_bars", 1),
-            batch.records[0],
-            ingested_at=datetime(2026, 7, 1, 15, tzinfo=UTC),
-        )
+            DatasetRegistry().get_dataset(dataset_id, version)
 
 
 def test_scalar_rejects_unsubstantiated_publication_time() -> None:
-    from asset_data.contracts import load_contract, standardize_record, validate_record
-
-    batch = fetch(EcbAdapter(client=FixtureClient("ecb_exr.csv")), "FX_EURUSD")
-    contract = load_contract("series_observations", 1)
+    batch = fetch(NyFedAdapter(client=FixtureClient("ny_fed_rates.json")), "RATE_US_SOFR")
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
     row = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
     with pytest.raises(ValueError, match="release_at"):
         validate_record(contract, row | {"release_at": datetime(2026, 7, 1, tzinfo=UTC)})

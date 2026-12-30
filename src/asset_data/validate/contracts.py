@@ -1,4 +1,4 @@
-"""Enforce the two pre-cutover file contracts and their admitted source mappings."""
+"""Validate native rate observations against their pinned definitions and mappings."""
 
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta
@@ -7,8 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import cast
 
-from asset_data.domain import QualityStatus, VintageSource
-from asset_data.metadata.models import DatasetContract, FieldSpec
+from asset_data.metadata.models import DatasetDefinition, FieldSpec
 from asset_data.metadata.references import (
     InstrumentConfig,
     ProviderSymbolConfig,
@@ -25,18 +24,18 @@ def _registry(config_root: Path) -> SourceReferences:
 
 
 def resolve_source(
-    contract: DatasetContract, row: Mapping[str, object], registry: SourceReferences | None
+    contract: DatasetDefinition, row: Mapping[str, object], registry: SourceReferences | None
 ) -> tuple[InstrumentConfig, ProviderSymbolConfig]:
     registry = registry or _registry(contract.config_root)
     try:
         instrument = registry.instrument(str(row.get("instrument_id")))
-        mapping = registry.mapping_for(instrument.instrument_id, str(row.get("provider_id")))
+        mapping = registry.mapping_for(instrument.instrument_id, str(row.get("provider")))
     except KeyError as error:
         raise ValueError(f"Unregistered instrument or source: {error}") from error
     if (
-        mapping.provider_symbol != row.get("provider_symbol")
-        or mapping.transform_json.get("contract_id") != contract.dataset_id
-        or mapping.transform_json.get("contract_version") != contract.version
+        mapping.provider_symbol != row.get("provider_code")
+        or mapping.transform_json.get("dataset_id") != contract.dataset_id
+        or mapping.transform_json.get("version") != contract.version
     ):
         raise ValueError(
             f"Source mapping is not admitted to {contract.dataset_id} v{contract.version}"
@@ -88,71 +87,35 @@ def _require(row: Mapping[str, object], expected: Mapping[str, object]) -> None:
 
 
 def validate_record(
-    contract: DatasetContract,
+    contract: DatasetDefinition,
     record: Mapping[str, object],
     *,
     registry: SourceReferences | None = None,
 ) -> None:
-    unknown = record.keys() - contract.fields.keys()
+    unknown = record.keys() - contract.storage_fields.keys()
     if unknown:
         raise ValueError(f"Unmapped fields: {sorted(unknown)}")
-    for name, spec in contract.fields.items():
+    for name, spec in contract.storage_fields.items():
         _check_type(name, spec, record.get(name))
     instrument, mapping = resolve_source(contract, record, registry)
-    if record["quality_status"] not in set(QualityStatus):
-        raise ValueError("Unknown quality_status")
-    available = cast(datetime, record["available_at"])
     ingested = cast(datetime, record["ingested_at"])
-    if available > ingested:
-        raise ValueError("Availability follows ingestion")
-    if record["vintage_source"] == VintageSource.INGESTION_SNAPSHOT:
-        if available != ingested or record.get("provider_vintage_date") is not None:
-            raise ValueError("An ingestion snapshot is first available when captured")
-    elif record["vintage_source"] == VintageSource.PROVIDER:
-        if (
-            mapping.provider_id != "fred"
-            or contract.dataset_id != "series_observations"
-            or record.get("provider_vintage_date") != available.date()
-        ):
-            raise ValueError("Missing or conflicting official vintage")
-    else:
-        raise ValueError("Unknown availability basis")
-    if contract.dataset_id == "series_observations":
-        published = cast(datetime | None, record.get("release_at"))
-        if published is not None and (mapping.provider_id != "wind" or published > ingested):
-            raise ValueError("Unsupported or future release_at for this source")
+    vintage = cast(date | None, record.get("provider_vintage_date"))
+    if vintage is not None and (mapping.provider_id != "fred" or vintage > ingested.date()):
+        raise ValueError("Unsupported or future official vintage")
+    published = cast(datetime | None, record.get("release_at"))
+    if published is not None and (mapping.provider_id != "wind" or published > ingested):
+        raise ValueError("Unsupported or future release_at for this source")
+    flags = cast(list[str], record["quality_flags"])
+    if len(flags) != len(set(flags)):
+        raise ValueError("Duplicate quality_flags")
+    if instrument.unit != contract.fields[contract.measure].unit:
+        raise ValueError("Source unit differs from the dataset measure")
+    _require(record, {"unit": instrument.unit, "observation_time": None})
+    if "tenor" in contract.fields:
         _require(
             record,
             {
-                "frequency": instrument.frequency,
-                "unit": instrument.unit,
                 "curve_id": mapping.transform_json.get("curve_id"),
                 "tenor": mapping.transform_json.get("tenor"),
-                "price_basis": instrument.metadata_json.get("price_basis"),
-                "adjusted_value": None,
             },
         )
-    elif contract.dataset_id == "market_bars":
-        start = cast(datetime, record["bar_time_utc"])
-        _require(
-            record,
-            {
-                "session_date": start.date(),
-                "interval": "1d",
-                "venue": mapping.transform_json.get("venue"),
-                "currency": instrument.quote_currency,
-                "price_type": instrument.price_type,
-                "adjustment_type": None,
-                "adjusted_close": None,
-                "settlement": None,
-            },
-        )
-        if start.time() != time.min:
-            raise ValueError("Daily interval must start at UTC midnight")
-        if available - start < timedelta(days=1):
-            raise ValueError("Completed candle cannot be available before the interval end")
-        low, high, op, close, volume = (
-            cast(Decimal, record[k]) for k in ("low", "high", "open", "close", "volume")
-        )
-        if not low <= min(op, close) <= max(op, close) <= high or volume < 0:
-            raise ValueError("Candle OHLC bounds or volume invalid")

@@ -1,6 +1,5 @@
 """Check a whole source batch before admitting any of its rows."""
 
-import json
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
@@ -8,7 +7,7 @@ from typing import Any
 
 from asset_data.domain import MarketBar, SeriesObservation
 from asset_data.metadata.facts import fact_hash
-from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import SourceReferences
 from asset_data.process.normalize import standardize_record
 from asset_data.validate.checks import QualityEngine
@@ -19,18 +18,15 @@ def quality_findings(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Retain detailed flags and their row identity in the run report."""
     findings: list[dict[str, Any]] = []
     for row in rows:
-        if not row.get("quality_flags") or row["quality_flags"] == "[]":
-            continue
-        date_key = "observation_date" if "observation_date" in row else "session_date"
-        findings.append(
-            {
-                "instrument_id": row["instrument_id"],
-                date_key: row[date_key].isoformat(),
-                "available_at": row["available_at"].isoformat(),
-                "ingested_at": row["ingested_at"].isoformat(),
-                "flags": json.loads(row["quality_flags"]),
-            }
-        )
+        if details := row.get("_findings"):
+            findings.append(
+                {
+                    "instrument_id": row["instrument_id"],
+                    "observation_date": row["observation_date"].isoformat(),
+                    "ingested_at": row["ingested_at"].isoformat(),
+                    "flags": details,
+                }
+            )
     return findings
 
 
@@ -42,7 +38,7 @@ class BatchQualityError(ValueError):
 
 
 def validate_batch(
-    contract: DatasetContract,
+    contract: DatasetDefinition,
     records: list[MarketBar | SeriesObservation],
     now: datetime,
     references: SourceReferences,
@@ -51,11 +47,15 @@ def validate_batch(
     # Collapse identical source rows before duplicate-key quality checks. Conflicting
     # rows with the same key and official vintage must fail the entire source batch.
     unique: dict[str, MarketBar | SeriesObservation] = {}
+    normalized: list[dict[str, Any]] = []
     for record in records:
         row = standardize_record(
             contract, record, ingested_at=record.observed_at or now, registry=references
         )
-        unique.setdefault(fact_hash(contract, row), record)
+        digest = fact_hash(contract, row)
+        if digest not in unique:
+            unique[digest] = record
+            normalized.append(row)
     by_instrument: dict[str, list[MarketBar | SeriesObservation]] = defaultdict(list)
     for record in unique.values():
         by_instrument[record.instrument_id].append(record)
@@ -71,10 +71,12 @@ def validate_batch(
             [r for r in group if isinstance(r, SeriesObservation)],
             asset_class=instrument.asset_class,
         )
-    rows = [
-        standardize_record(contract, r, ingested_at=r.observed_at or now, registry=references)
-        for r in unique.values()
-    ]
+    rows: list[dict[str, Any]] = []
+    for row, item in zip(normalized, unique.values(), strict=True):
+        if item.quality_flags:
+            row["_findings"] = [flag.model_dump(mode="json") for flag in item.quality_flags]
+            row["quality_flags"] = list(dict.fromkeys(flag.rule_id for flag in item.quality_flags))
+        rows.append(row)
     if any(r.quality_status not in PUBLISHABLE for r in unique.values()):
         raise BatchQualityError(rows)
     return rows

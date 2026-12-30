@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
+from asset_data.metadata.references import ProviderSymbolConfig, load_references
+from asset_data.metadata.registry import DatasetRegistry
 from asset_data.utils.calendars import is_session, session_close, shift_session
 
 DAY = timedelta(days=1)
@@ -54,6 +56,15 @@ class ScheduleConfig(BaseModel):
         return cls.model_validate(cast(object, yaml.safe_load(path.read_text(encoding="utf-8"))))
 
 
+def mapped_dataset(mapping: ProviderSymbolConfig, datasets: DatasetRegistry) -> str:
+    """Only feeds with a versioned dataset mapping can publish to staging."""
+    dataset_id = mapping.transform_json.get("dataset_id")
+    version = mapping.transform_json.get("version")
+    if not isinstance(dataset_id, str) or type(version) is not int:
+        raise ValueError(f"No admitted dataset for {mapping.provider_id}/{mapping.instrument_id}")
+    return datasets.get_dataset(dataset_id, version).dataset_id
+
+
 def load_schedules(path: Path) -> list[DatasetSchedule]:
     schedules = [
         DatasetSchedule(**group.schedule, instrument_id=instrument)
@@ -62,6 +73,12 @@ def load_schedules(path: Path) -> list[DatasetSchedule]:
     ]
     if len({item.key for item in schedules}) != len(schedules):
         raise ValueError("duplicate schedule stream")
+    references = load_references(path.parent)
+    datasets = DatasetRegistry(path.parent)
+    for item in schedules:
+        mapping = references.mapping_for(item.instrument_id, item.provider_id)
+        if mapped_dataset(mapping, datasets) != item.dataset_id:
+            raise ValueError(f"Schedule differs from admitted mapping for {item.key}")
     return schedules
 
 

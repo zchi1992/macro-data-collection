@@ -21,7 +21,6 @@ from sqlalchemy import (
     Connection,
     Engine,
     Numeric,
-    Table,
     Text,
     bindparam,
     create_engine,
@@ -30,10 +29,11 @@ from sqlalchemy import (
     text,
 )
 
-from asset_data.domain import MarketBar, SeriesObservation
+from asset_data.domain import SeriesObservation
+from asset_data.metadata.facts import history_row
 from asset_data.metadata.manifests import DatasetRelease
-from asset_data.metadata.models import default_config_root
-from asset_data.metadata.registry import load_contract
+from asset_data.metadata.models import DatasetDefinition, default_config_root
+from asset_data.metadata.registry import CURVE, FUNDING, DatasetRegistry
 from asset_data.process.normalize import standardize_record
 from asset_data.registry.loader import (
     InstrumentConfig,
@@ -61,17 +61,18 @@ from quant_data_client.client import _versions
 
 CHUNK_SIZE = 1000
 STAGING_PREFIX = re.compile(r"staging/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+")
-BUSINESS_KEYS = {
-    "series_observations": ["instrument_id", "provider_id", "observation_date"],
-    "market_bars": [
-        "instrument_id",
-        "provider_id",
-        "interval",
-        "session_date",
-        "price_type",
-        "adjustment_type",
-    ],
-}
+RELEASE_DATASETS = (CURVE, FUNDING)
+SOURCE_KEYS = ["instrument_id", "provider_id", "observation_date"]
+
+
+@dataclass(frozen=True)
+class RatesScope:
+    definition: DatasetDefinition
+    instruments: list[str]
+
+    @property
+    def dataset_id(self) -> str:
+        return self.definition.dataset_id
 
 
 @dataclass
@@ -81,7 +82,6 @@ class Reconciliation:
     raw_object_count: int = 0
     raw_digests: dict[str, str] = field(default_factory=dict)
     releases: dict[str, str] = field(default_factory=dict)
-    conversions: dict[str, int] = field(default_factory=dict)
     missing_references: list[str] = field(default_factory=list)
     discrepancies: list[str] = field(default_factory=list)
     samples: list[dict] = field(default_factory=list)
@@ -118,7 +118,7 @@ def _transfer(
     return False
 
 
-def _registry(connection: Connection, report: Reconciliation) -> Registry:
+def _registry(connection: Connection, approved: Registry, report: Reconciliation) -> Registry:
     def rows(model, table):
         statement = select(*(table.c[name] for name in model.model_fields))
         return [
@@ -131,9 +131,10 @@ def _registry(connection: Connection, report: Reconciliation) -> Registry:
         instruments=rows(InstrumentConfig, schema.instruments),
         mappings=rows(ProviderSymbolConfig, schema.provider_symbols),
     )
-    approved = load_registry(default_config_root())
     definitions = {
-        (m.instrument_id, m.provider_id, m.provider_symbol, m.dataset): m for m in approved.mappings
+        (m.instrument_id, m.provider_id, m.provider_symbol, m.dataset): m
+        for m in approved.mappings
+        if m.transform_json.get("dataset_id") in RELEASE_DATASETS
     }
     # Only add reviewed contract annotations to an exact source mapping. The SQL
     # archive retains the unmodified registry, including original priorities and dates.
@@ -142,21 +143,15 @@ def _registry(connection: Connection, report: Reconciliation) -> Registry:
             (mapping.instrument_id, mapping.provider_id, mapping.provider_symbol, mapping.dataset)
         )
         if definition is None:
+            # An old local tag cannot admit another source into a pinned rates release.
+            if "dataset_id" in mapping.transform_json:
+                del mapping.transform_json["dataset_id"]
+                mapping.transform_json.pop("version", None)
             continue
         for key, value in definition.transform_json.items():
             if mapping.transform_json.setdefault(key, value) != value:
                 report.discrepancies.append(
                     f"Conflicting {key} for {mapping.provider_id}/{mapping.instrument_id}"
-                )
-    terms = {instrument.instrument_id: instrument for instrument in approved.instruments}
-    for instrument in registry.instruments:
-        term = terms.get(instrument.instrument_id)
-        if term and "price_basis" in term.metadata_json:
-            instrument.unit = instrument.unit or term.unit
-            basis = term.metadata_json["price_basis"]
-            if instrument.metadata_json.setdefault("price_basis", basis) != basis:
-                report.discrepancies.append(
-                    f"Conflicting price basis for {instrument.instrument_id}"
                 )
     return registry
 
@@ -257,6 +252,15 @@ def _archive_raw(
         if store is not None:
             _transfer(store, key, body, report, verify_only)
     report.raw_object_count = len(report.raw_digests)
+    # All canonical versions, including archive-only assets and rejected quality
+    # statuses, must retain a matching payload from the same source.
+    for table in (schema.series_observations, schema.market_bars):
+        pairs = select(table.c.raw_payload_id, table.c.provider_id).distinct()
+        for payload_id, provider in connection.execute(pairs.order_by(*pairs.selected_columns)):
+            if payload_id not in refs:
+                report.missing_references.append(f"raw.payloads/{payload_id}")
+            elif refs[payload_id]["provider_id"] != provider:
+                report.discrepancies.append(f"Raw source mismatch for payload {payload_id}")
     return refs
 
 
@@ -275,45 +279,48 @@ def _alfred_request(params: Mapping, symbol: str, vintage: date | None) -> bool:
     return start <= vintage <= end
 
 
-def _standard_files(connection, table, registry, refs, store, report, verify_only):
-    contract = load_contract(table.name, 1)
-    keys = [table.c[name] for name in BUSINESS_KEYS[table.name]]
-    unique_keys = select(*keys).distinct()
+def _standard_files(connection, scope: RatesScope, registry, refs, store, report, verify_only):
+    contract = scope.definition
+    table = schema.series_observations
+    keys = [table.c[name] for name in SOURCE_KEYS]
+    scoped = table.c.instrument_id.in_(scope.instruments)
+    unique_keys = select(*keys).where(scoped).distinct()
     eligible = table.c.quality_status.in_(PUBLISHABLE)
-    report.datasets[table.name] = {
+    stats = report.datasets[scope.dataset_id] = {
         "business_keys": connection.scalar(
             select(func.count()).select_from(unique_keys.subquery())
         ),
-        "versions": report.tables[table.fullname]["count"],
+        "versions": connection.scalar(select(func.count()).select_from(table).where(scoped)),
         "eligible_business_keys": connection.scalar(
             select(func.count()).select_from(unique_keys.where(eligible).subquery())
         ),
         "eligible_versions": connection.scalar(
-            select(func.count()).select_from(table).where(eligible)
+            select(func.count()).select_from(table).where(scoped, eligible)
         ),
     }
-    stmt = select(table).order_by(*keys, table.c.version_no)
+    stmt = select(table).where(scoped, eligible).order_by(*keys, table.c.version_no)
     result = connection.execution_options(yield_per=CHUNK_SIZE).execute(stmt).mappings()
     files = []
     staged_keys = set()
     runs = set()
-    model = MarketBar if table is schema.market_bars else SeriesObservation
+    latest_ingestion = None
     for batch in result.partitions(CHUNK_SIZE):
         records = []
         for row in batch:
-            if row["raw_payload_id"] not in refs:
-                report.missing_references.append(f"raw.payloads/{row['raw_payload_id']}")
-                continue
-            payload = refs[row["raw_payload_id"]]
-            if payload["provider_id"] != row["provider_id"]:
-                report.discrepancies.append(
-                    f"Raw source mismatch for payload {row['raw_payload_id']}"
-                )
-                continue
-            if row["quality_status"] not in PUBLISHABLE:
-                continue
+            payload = refs.get(row["raw_payload_id"])
+            if payload is None or payload["provider_id"] != row["provider_id"]:
+                continue  # Already reported by the complete archive audit.
             runs.add(payload["run_id"])
             source = dict(row) | {"quality_flags": row["quality_flags_json"]}
+            # SQL's transaction timestamp can precede the actual insert by a UTC day.
+            # Check every snapshot, including keys outside the PIT query sample.
+            if source["vintage_source"] == "ingestion_snapshot":
+                visible = max(row["available_at"], row["valid_from"]).date()
+                if visible != row["ingested_at"].date():
+                    report.discrepancies.append(
+                        f"Snapshot visibility date differs for {row['series_observation_id']}"
+                    )
+                    continue
             if (
                 source["provider_id"] == "fred"
                 and source.get("vintage_source") == "provider"
@@ -326,26 +333,15 @@ def _standard_files(connection, table, registry, refs, store, report, verify_onl
                     f"request for payload {row['raw_payload_id']}"
                 )
                 continue
-            convert_sp500 = (
-                source["instrument_id"] == "EQ_US_SP500"
-                and source["provider_id"] == "fred"
-                and source["provider_symbol"] == "SP500"
-                and source.get("unit") == "unknown"
-                and payload["dataset"] == "series_observations"
-                and payload["params"].get("series_id") == "SP500"
-            )
-            if convert_sp500:
-                source["unit"] = "index_points"
             try:
-                record = model.model_validate(source)
+                record = SeriesObservation.model_validate(source)
                 # Legacy SQL has no contract annotations. Use the approved source mappings
                 # for conversion and pin the restored registry for historical source ranking.
                 standard = standardize_record(contract, record, ingested_at=row["ingested_at"])
                 validate_record(contract, standard, registry=registry)
                 records.append(standard)
-                if convert_sp500:
-                    name = "fred_sp500_unknown_to_index_points"
-                    report.conversions[name] = report.conversions.get(name, 0) + 1
+                if latest_ingestion is None or row["ingested_at"] > latest_ingestion:
+                    latest_ingestion = row["ingested_at"]
             except (ValueError, KeyError):
                 row_id = row[next(iter(table.primary_key)).name]
                 report.discrepancies.append(f"Contract rejected {table.fullname}/{row_id}")
@@ -355,24 +351,22 @@ def _standard_files(connection, table, registry, refs, store, report, verify_onl
             files.append(part)
             for row in read_records(buffer, part, columns=contract.business_key):
                 staged_keys.add(tuple(row[name] for name in contract.business_key))
-    stats = report.datasets[table.name]
     stats["staged_versions"] = sum(part.row_count for part in files)
     stats["staged_business_keys"] = len(staged_keys)
     if stats["staged_versions"] != stats["eligible_versions"]:
-        report.discrepancies.append(f"Standard version count differs: {table.name}")
+        report.discrepancies.append(f"Standard version count differs: {scope.dataset_id}")
     if stats["staged_business_keys"] != stats["eligible_business_keys"]:
-        report.discrepancies.append(f"Standard business-key count differs: {table.name}")
-    return files, sorted(runs)
+        report.discrepancies.append(f"Standard business-key count differs: {scope.dataset_id}")
+    return files, sorted(runs), latest_ingestion
 
 
-def _reader_query(
-    table: Table, relation: str, columns: list[str], *, scope: str = "", suffix: str = ""
-):
+def _reader_query(relation: str, columns: list[str], *, scope: str, suffix: str = ""):
     # Legacy views retain the original SQL version numbers. Subtract only
     # excluded predecessors, so an unexpected gap or order change still fails.
     # Rank before selecting a current source or applying a vintage cutoff.
+    table = schema.series_observations
     primary_key = next(iter(table.primary_key)).name
-    keys = ", ".join(BUSINESS_KEYS[table.name])
+    keys = ", ".join(SOURCE_KEYS)
     projection = ", ".join(
         "src.version_no - ranks.excluded AS version_no" if name == "version_no" else f"src.{name}"
         for name in columns
@@ -391,31 +385,31 @@ def _reader_query(
 
 
 def _sample_queries(
-    connection: Connection, store: ObjectStore, table: Table, report: Reconciliation
+    connection: Connection, store: ObjectStore, scope: RatesScope, report: Reconciliation
 ) -> None:
-    client = QuantDataClient(store, release_id=report.releases[table.name])
-    series = table is schema.series_observations
-    day_name = "observation_date" if series else "session_date"
-    value_name = "value" if series else "close"
+    client = QuantDataClient(store, release_id=report.releases[scope.dataset_id])
+    table = schema.series_observations
     sample = (
-        select(table.c.instrument_id, table.c[day_name])
-        .where(table.c.quality_status.in_(PUBLISHABLE))
-        .group_by(table.c.instrument_id, table.c[day_name])
+        select(table.c.instrument_id, table.c.observation_date)
+        .where(
+            table.c.instrument_id.in_(scope.instruments),
+            table.c.quality_status.in_(PUBLISHABLE),
+        )
+        .group_by(table.c.instrument_id, table.c.observation_date)
         .order_by(
             func.count(func.distinct(table.c.provider_id)).desc(),
             func.count().desc(),
             table.c.instrument_id,
-            table.c[day_name],
+            table.c.observation_date,
         )
         .limit(5)
     )
     for instrument, day in connection.execute(sample).all():
         params = {"instrument": instrument, "day": day}
-        condition = f"WHERE instrument_id = :instrument AND {day_name} = :day"
-        current_view = "v_series_history" if series else "v_market_daily"
-        columns = ["provider_id", value_name, "quality_status", "version_no"]
+        condition = "WHERE instrument_id = :instrument AND observation_date = :day"
+        columns = ["provider_id", "value", "quality_status", "version_no"]
         expected = connection.execute(
-            _reader_query(table, f"read_api.{current_view}", columns, scope=condition), params
+            _reader_query("read_api.v_series_history", columns, scope=condition), params
         ).mappings()
 
         def compare(
@@ -431,7 +425,7 @@ def _sample_queries(
                 selected = [
                     {
                         "provider_id": r["provider_id"],
-                        value_name: _number(r[value_name]),
+                        "value": _number(r["value"]),
                         "quality_status": r["quality_status"],
                         "version_no": int(r["version_no"]),
                     }
@@ -443,7 +437,7 @@ def _sample_queries(
             report.samples.append(
                 {
                     "kind": kind,
-                    "dataset": table.name,
+                    "dataset": scope.dataset_id,
                     "instrument_id": instrument,
                     "day": day.isoformat(),
                     "vintage": vintage.isoformat() if vintage else None,
@@ -453,12 +447,8 @@ def _sample_queries(
                 }
             )
 
-        history = client.get_series_history if series else client.get_market_history
-        compare("current", expected, history([instrument], day, day))
-        if not series:
-            continue
+        compare("current", expected, client.get_series_history([instrument], day, day))
         revision_query = _reader_query(
-            table,
             "read_api.v_series_versions",
             [*columns, "available_at", "provider_vintage_date", "vintage_source", "valid_from"],
             scope=condition,
@@ -479,7 +469,6 @@ def _sample_queries(
         if boundaries:
             cutoffs = {boundaries[0] - timedelta(days=1), boundaries[0], boundaries[-1]}
             as_of_query = _reader_query(
-                table,
                 "read_api.v_series_versions",
                 columns,
                 scope=condition,
@@ -505,7 +494,7 @@ def _sample_queries(
                 )
 
 
-def _compare_all_rows(connection, table, report, check, relation, keys, fields, staged):
+def _compare_all_rows(connection, scope: RatesScope, report, check, relation, keys, fields, staged):
     # Consume the full SQL cursor once, matching rows by their logical identities.
     # Lists let even an unexpected duplicate on the staged side surface as a discrepancy.
     remaining = defaultdict(list)
@@ -517,8 +506,12 @@ def _compare_all_rows(connection, table, report, check, relation, keys, fields, 
     sql_count = mismatches = 0
     examples = []
     query = _reader_query(
-        table, relation, [*keys, *fields], suffix=f"ORDER BY {', '.join(keys)}"
-    ).execution_options(yield_per=CHUNK_SIZE)
+        relation,
+        [*keys, *fields],
+        scope="WHERE instrument_id IN :instruments",
+        suffix=f"ORDER BY {', '.join(keys)}",
+    ).bindparams(bindparam("instruments", scope.instruments, expanding=True))
+    query = query.execution_options(yield_per=CHUNK_SIZE)
     for row in connection.execute(query).mappings():
         sql_count += 1
         key = tuple(row[name] for name in keys)
@@ -546,14 +539,14 @@ def _compare_all_rows(connection, table, report, check, relation, keys, fields, 
         mismatches += len(extras)
         if len(examples) < 5:
             examples.append(f"{', '.join(map(str, key))} (only on stage)")
-    report.datasets[table.name][check] = {
+    report.datasets[scope.dataset_id][check] = {
         "sql_rows": sql_count,
         "staged_rows": staged_count,
         "mismatches": mismatches,
     }
     if mismatches:
         report.discrepancies.append(
-            f"{table.name} {check}: {mismatches} mismatched rows; example keys: "
+            f"{scope.dataset_id} {check}: {mismatches} mismatched rows; example keys: "
             + " | ".join(examples)
         )
 
@@ -561,58 +554,39 @@ def _compare_all_rows(connection, table, report, check, relation, keys, fields, 
 def _reconcile_all_keys(
     connection: Connection,
     store: ObjectStore,
-    table: Table,
+    scope: RatesScope,
     release: DatasetRelease | None,
     report: Reconciliation,
 ) -> None:
-    contract = release.contract_snapshot if release else None
-    if contract is None:
-        contract = load_contract(table.name, release.contract_version if release else 1)
-    source_keys = BUSINESS_KEYS[table.name]
-    series = table is schema.series_observations
-    fields = ["provider_symbol", "quality_status", "ingested_at", "is_current"]
-    fields += (
-        [
-            "value",
-            "frequency",
-            "vintage_source",
-            "provider_vintage_date",
-            "revision_number",
-            "release_at",
-        ]
-        if series
-        else [
-            "bar_time_utc",
-            "open",
-            "high",
-            "low",
-            "close",
-            "adjusted_close",
-            "settlement",
-            "volume",
-            "currency",
-        ]
-    )
-    projection = set(contract.business_key + source_keys + fields + ["available_at"])
-    columns = [name for name in contract.fields if name in projection]
+    contract = scope.definition
+    fields = [
+        "provider_symbol",
+        "quality_status",
+        "ingested_at",
+        "is_current",
+        "value",
+        "frequency",
+        "vintage_source",
+        "provider_vintage_date",
+        "revision_number",
+        "release_at",
+    ]
     groups = defaultdict(list)
-    instruments = set()
-    files = release.files if release else []
-    for file in files:
-        for row in read_records(store, file, columns=columns):
-            instruments.add(row["instrument_id"])
-            groups[tuple(row[name] for name in contract.business_key)].append(row)
+    for file in release.files if release else []:
+        for row in read_records(store, file):
+            key = tuple(row[name] for name in contract.business_key)
+            groups[key].append(history_row(contract, row))
     # Assign reader ordinals over the staged history before provider filtering.
     version_rows = (
         row for group in groups.values() for row in _versions(group, contract, [], None)
     )
     _compare_all_rows(
         connection,
-        table,
+        scope,
         report,
         "versions_by_key",
-        table.fullname,
-        [*source_keys, "version_no"],
+        schema.series_observations.fullname,
+        [*SOURCE_KEYS, "version_no"],
         fields,
         version_rows,
     )
@@ -620,26 +594,24 @@ def _reconcile_all_keys(
 
     # Query the actual pinned reader across the complete migrated date range. Comparing
     # its selected source with the SQL view also catches fallback/ranking differences.
-    keys = [key for key in source_keys if key != "provider_id"]
+    keys = [key for key in SOURCE_KEYS if key != "provider_id"]
     fields = ["provider_id", "version_no", *fields]
     current = []
     if release:
         client = QuantDataClient(store, release_id=release.release_id)
-        history = client.get_series_history if series else client.get_market_history
-        frame = history(
-            sorted(instruments),
+        frame = client.get_series_history(
+            scope.instruments,
             min(f.min_date for f in release.files),
             max(f.max_date for f in release.files),
             columns=[*keys, *fields],
         )
         current = frame.astype(object).where(frame.notna(), None).to_dict("records")
-    relation = "read_api.v_series_history" if series else "read_api.v_market_daily"
     _compare_all_rows(
         connection,
-        table,
+        scope,
         report,
         "current",
-        relation,
+        "read_api.v_series_history",
         keys,
         fields,
         current,
@@ -674,53 +646,74 @@ def migrate(
         }
         report.snapshot_id = sha256(_encode(inventory)).hexdigest()
         refs = _archive_raw(connection, raw_root, store, report, verify_only)
-        registry = _registry(connection, report)
+        approved = load_registry(default_config_root())
+        registry = _registry(connection, approved, report)
         registry_key = f"catalog/registry/{registry.version}.json"
         _transfer(target, registry_key, registry.model_dump_json().encode(), report, verify_only)
         catalog = ReleaseCatalog(target)
-        data = {}
-        for table in (schema.series_observations, schema.market_bars):
-            data[table] = _standard_files(
-                connection, table, registry, refs, target, report, verify_only
+        definitions = DatasetRegistry()
+        data = []
+        # Scope SQL using approved instrument IDs, independent of staged files or
+        # restored annotations. A rejected rates mapping must fail reconciliation.
+        for dataset_id in RELEASE_DATASETS:
+            instruments = sorted(
+                {
+                    m.instrument_id
+                    for m in approved.mappings
+                    if m.transform_json.get("dataset_id") == dataset_id
+                }
             )
+            scope = RatesScope(definitions.get_dataset(dataset_id), instruments)
+            files, runs, created_at = _standard_files(
+                connection, scope, registry, refs, target, report, verify_only
+            )
+            data.append((scope, files, runs, created_at))
+        series = report.tables[schema.series_observations.fullname]
+        bars = report.tables[schema.market_bars.fullname]
+        series["out_of_scope_versions"] = series["count"] - sum(
+            stats["versions"] for stats in report.datasets.values()
+        )
+        bars["out_of_scope_versions"] = bars["count"]
         if report.exit_code:
             return report
         candidates = []
-        for table, (files, runs) in data.items():
+        for scope, files, runs, created_at in data:
+            dataset_id = scope.dataset_id
             try:
-                existing = catalog.resolve(table.name)
+                existing = catalog.resolve(dataset_id)
             except FileNotFoundError:
                 existing = None
             if not files:
                 if existing is not None:
-                    report.discrepancies.append(f"Unexpected staged publication: {table.name}")
-                _reconcile_all_keys(connection, target, table, None, report)
+                    report.discrepancies.append(f"Unexpected staged publication: {dataset_id}")
+                _reconcile_all_keys(connection, target, scope, None, report)
                 continue
-            release_id = f"migration-{report.snapshot_id}"
-            report.releases[table.name] = release_id
+            release_id = f"migration-{dataset_id}-{report.snapshot_id}"
+            report.releases[dataset_id] = release_id
             release = DatasetRelease(
-                dataset_id=table.name,
+                dataset_id=dataset_id,
                 release_id=release_id,
-                contract_snapshot=load_contract(table.name, 1),
+                contract_snapshot=scope.definition,
+                contract_version=scope.definition.version,
                 files=files,
                 source_runs=runs,
                 registry_key=registry_key,
-                created_at=connection.scalar(select(func.max(table.c.ingested_at))),
+                created_at=created_at,
                 quality_report={"migration_snapshot": report.snapshot_id},
             )
             if existing is None and verify_only:
-                report.discrepancies.append(f"Missing staged publication: {table.name}")
+                report.discrepancies.append(f"Missing staged publication: {dataset_id}")
                 continue
             if existing is not None and existing != release:
-                report.discrepancies.append(f"Expected staged release differs: {table.name}")
+                report.discrepancies.append(f"Expected staged release differs: {dataset_id}")
                 continue
             # Pinned reads can verify this immutable candidate before the pointer moves.
-            manifest_key = f"catalog/{table.name}/releases/{release_id}.json"
+            manifest_key = f"catalog/{dataset_id}/releases/{release_id}.json"
             if _transfer(
                 target, manifest_key, release.model_dump_json().encode(), report, verify_only
             ):
-                _sample_queries(connection, target, table, report)
-                _reconcile_all_keys(connection, target, table, release, report)
+                _sample_queries(connection, target, scope, report)
+                _reconcile_all_keys(connection, target, scope, release, report)
                 candidates.append(release)
         if not report.exit_code and not verify_only:
             for candidate in candidates:

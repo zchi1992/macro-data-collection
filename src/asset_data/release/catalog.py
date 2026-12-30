@@ -2,21 +2,25 @@
 
 from collections import Counter
 from hashlib import sha256
+from typing import Any
 from uuid import uuid4
 
 from pydantic import TypeAdapter
 
 from asset_data.metadata.manifests import CaptureFile, DatasetRelease, ParquetFile, ReleasePointer
-from asset_data.metadata.models import DatasetContract
+from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import SourceReferences, load_references
 from asset_data.metadata.registry import DatasetRegistry
 from asset_data.release.references import pin_references, read_references
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
 from asset_data.storage.parquet import read_records, verify_file
 from asset_data.storage.writes import write_if_unchanged, write_immutable
-from asset_data.validate.contracts import PUBLISHABLE
 
 _capture_index = TypeAdapter(list[CaptureFile])
+
+
+def _history_key(row: dict[str, Any], columns: list[str]) -> tuple[object, ...]:
+    return tuple(tuple(row[key]) if key == "quality_flags" else row[key] for key in columns)
 
 
 def _manifest_key(dataset_id: str, release_id: str) -> str:
@@ -54,11 +58,10 @@ class ReleaseReader:
             raise ValueError("Latest pointer contains an inconsistent schema version")
         return release
 
-    def contract(self, release: DatasetRelease) -> DatasetContract:
+    def contract(self, release: DatasetRelease) -> DatasetDefinition:
         snapshot = release.contract_snapshot
         if snapshot is None:
-            # Original v1 manifests predate embedded definitions.
-            return DatasetRegistry().get_dataset(release.dataset_id, release.contract_version)
+            raise ValueError("Release is missing its dataset definition")
         if (snapshot.dataset_id, snapshot.version) != (
             release.dataset_id,
             release.contract_version,
@@ -194,13 +197,23 @@ class ReleaseCatalog(ReleaseReader):
             self._verify_file(contract, file, registry)
 
     def _verify_file(
-        self, contract: DatasetContract, file: ParquetFile, registry: SourceReferences
+        self, contract: DatasetDefinition, file: ParquetFile, registry: SourceReferences
     ) -> None:
-        rows = verify_file(self.store, contract, file, registry=registry)
-        if any(row["quality_status"] not in PUBLISHABLE for row in rows):
-            raise ValueError(f"Unpublishable quality status in {file.key}")
+        verify_file(self.store, contract, file, registry=registry)
 
     def _verify_history(self, parent: DatasetRelease, release: DatasetRelease) -> None:
+        old, new = self.contract(parent), self.contract(release)
+        if old.version != new.version:
+            raise ValueError("Migrate history into an isolated prefix before changing version")
+        if (
+            old.primary_key != new.primary_key
+            or old.storage_fields.keys() != new.storage_fields.keys()
+        ):
+            raise ValueError("Dataset structure changed without a new version")
+        for name, field in old.storage_fields.items():
+            other = new.storage_fields[name]
+            if (field.type, field.nullable, field.unit) != (other.type, other.nullable, other.unit):
+                raise ValueError("Dataset structure changed without a new version")
         prior_keys = {file.key for file in parent.files}
         current_keys = {file.key for file in release.files}
         retired = prior_keys - current_keys
@@ -208,10 +221,10 @@ class ReleaseCatalog(ReleaseReader):
             return
         # Repartitioning may change file boundaries. Every prior version, including
         # its timestamps and quality, must still be present in the replacement files.
-        columns = list(self.contract(parent).fields)
+        columns = list(self.contract(parent).storage_fields)
         required_fields = set(columns)
         missing: Counter[tuple[object, ...]] = Counter(
-            tuple(row[field] for field in columns)
+            _history_key(row, columns)
             for file in parent.files
             if file.key in retired
             for row in read_records(self.store, file, columns)
@@ -222,7 +235,7 @@ class ReleaseCatalog(ReleaseReader):
             for row in read_records(self.store, file, columns):
                 if not required_fields.issubset(row):
                     raise ValueError("Replacement schema omits fields from published history")
-                version = tuple(row[field] for field in columns)
+                version = _history_key(row, columns)
                 if version in missing:
                     missing[version] -= 1
                     if missing[version] == 0:

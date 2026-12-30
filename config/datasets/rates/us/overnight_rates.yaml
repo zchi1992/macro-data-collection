@@ -1,0 +1,17 @@
+dataset_id: us_overnight_rates
+version: 1
+name: Overnight funding rates
+description: Track the Secured Overnight Financing Rate (SOFR) by effective date. The New York Fed normally publishes it around 08:00 Eastern time on the next business day.
+frequency: Daily on New York Fed publication days
+primary_key: [observation_date, instrument_id]
+fields:
+  instrument_id: {ref: instrument_id}
+  observation_date: {ref: observation_date}
+  observation_time: {ref: observation_time}
+  rate_pct: {type: decimal, unit: percent, description: Annualized overnight rate. A value of 3.68 means 3.68%.}
+  unit: {ref: unit}
+  provider: {ref: provider}
+  provider_code: {ref: provider_code}
+  release_at: {ref: release_at}
+  ingested_at: {ref: ingested_at}
+  quality_flags: {ref: quality_flags}

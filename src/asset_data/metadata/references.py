@@ -1,4 +1,4 @@
-"""Source mappings and reference rows for the two migration contracts."""
+"""Source mappings and legacy reference rows for rate publication."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from typing import Any, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+from asset_data.metadata.registry import CURVE
 
 
 class ProviderConfig(BaseModel):
@@ -72,6 +74,21 @@ class SourceReferences(BaseModel):
     instruments: list[InstrumentConfig]
     mappings: list[ProviderSymbolConfig]
 
+    def validate_curve_coordinates(self) -> None:
+        # The public curve key contains tenor, so two instruments cannot share it.
+        coordinates: dict[tuple[int, str], str] = {}
+        for mapping in self.mappings:
+            target = mapping.transform_json
+            if not mapping.enabled or target.get("dataset_id") != CURVE:
+                continue
+            version = target.get("version")
+            tenor = target.get("tenor")
+            if type(version) is not int or not isinstance(tenor, str) or not tenor.strip():
+                raise ValueError(f"Missing curve version or tenor for {mapping.instrument_id}")
+            owner = coordinates.setdefault((version, tenor), mapping.instrument_id)
+            if owner != mapping.instrument_id:
+                raise ValueError(f"Duplicate tenor {tenor} for {owner} and {mapping.instrument_id}")
+
     @property
     def version(self) -> str:
         serialized = json.dumps(self.model_dump(mode="json"), sort_keys=True)
@@ -107,6 +124,7 @@ def load_references(config_root: Path) -> SourceReferences:
         mappings=instrument_document.get("mappings", []),
     )
     _validate_references(registry)
+    registry.validate_curve_coordinates()
     return registry
 
 
