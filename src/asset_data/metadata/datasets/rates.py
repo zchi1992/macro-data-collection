@@ -5,7 +5,6 @@ from asset_data.metadata.datasets import DatasetView
 RATES = {
     "us_treasury_par_yield_curve": DatasetView(
         "series_observations",
-        "One US Treasury par yield per observation date, curve and tenor.",
         "Par yield in percent.",
         ("curve_id", "tenor"),
         "rate",
@@ -15,7 +14,6 @@ RATES = {
     ),
     "us_overnight_rates": DatasetView(
         "series_observations",
-        "One US overnight reference rate per effective date and series.",
         "Overnight rate in percent.",
         (),
         "rate",
@@ -25,7 +23,6 @@ RATES = {
     ),
     "us_corporate_credit_spreads": DatasetView(
         "series_observations",
-        "One option-adjusted spread per observation date and US corporate bond index.",
         "Option-adjusted spread in percentage points.",
         (),
         "credit",

@@ -100,13 +100,13 @@ and the source references used for that collection. The legacy object path
 
 ## Architecture Invariants
 
-- **Dataset grain.** Start with the economic question consumers need to answer.
-  Following Kimball, state what one row represents before choosing dimensions
-  and measures. Follow Tidy Data principles by giving each type of observational
-  unit its own table, each observation a row and each variable a column.
+- **Dataset design.** Start with the economic question consumers need to answer.
+  Use Kimball's distinction between dimensions and measures. Follow Tidy Data
+  principles by giving each type of observational unit its own table, each
+  observation a row and each variable a column.
 - **Dataset boundaries.** Similar source layouts alone never justify combining
   datasets. Use views or derived datasets for consumer-specific splits, joins
-  and reshaping while preserving the grain of the underlying datasets.
+  and reshaping.
 - **Registry scope.** The registry tracks dataset definitions and contract versions.
   Each domain maintains instrument data in its own reference datasets, such as
   equity universe membership and bond terms. New listings and bond issues enter

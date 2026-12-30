@@ -2,20 +2,20 @@
 
 Use `QuantDataClient.list_datasets()` to find views backed by a published release.
 A view can return zero rows when none of its series have data in that release or
-date range. Use `describe_dataset(name)` for the grain, columns, types, units and
+date range. Use `describe_dataset(name)` for columns, types, units and
 time conventions, then `get_dataset(name, ...)` to read a pandas DataFrame.
 
 ## Choose a view
 
-| View | One row after source selection | Measures and dimensions |
-|---|---|---|
-| `us_treasury_par_yield_curve` | One curve point per observation date, curve and maturity | `curve_id`, `tenor`, `yield_pct` in percent. Absent tenors have no row. |
-| `us_overnight_rates` | One rate per series and effective date | `rate_pct` in percent. The current feed covers SOFR. |
-| `us_corporate_credit_spreads` | One spread per corporate bond index and date | `oas_pct` in percentage points. IG and HY are separate series. |
-| `fx_reference_rates` | One rate per currency pair and date | `exchange_rate` in the source direction. `USD_per_EUR` means dollars for one euro. |
-| `commodity_spot_prices` | One spot assessment per commodity series and date | `spot_price` per the stated `unit`, such as USD per barrel. |
-| `equity_index_levels` | One closing level per index and date | `index_level` in points and `price_basis` for the index methodology. |
-| `daily_spot_bars` | One closed UTC day per product and venue | `session_date`, `bar_time_utc` (start), `venue`, `interval`, `price_type`, `open`, `high`, `low`, `close` in quote `currency` per base unit and `volume` in base units. |
+| View | Measures and dimensions |
+|---|---|
+| `us_treasury_par_yield_curve` | `curve_id`, `tenor`, `yield_pct` in percent. Absent tenors have no row. |
+| `us_overnight_rates` | `rate_pct` in percent. The current feed covers SOFR. |
+| `us_corporate_credit_spreads` | `oas_pct` in percentage points. IG and HY are separate series. |
+| `fx_reference_rates` | `exchange_rate` in the source direction. `USD_per_EUR` means dollars for one euro. |
+| `commodity_spot_prices` | `spot_price` per the stated `unit`, such as USD per barrel. |
+| `equity_index_levels` | `index_level` in points and `price_basis` for the index methodology. |
+| `daily_spot_bars` | `session_date`, `bar_time_utc` (start), `venue`, `interval`, `price_type`, `open`, `high`, `low`, `close` in quote `currency` per base unit and `volume` in base units. |
 
 The first six views use `observation_date` and `unit` from `series_observations`.
 The bar view uses `market_bars`. Each view inherits the release ID of its source.

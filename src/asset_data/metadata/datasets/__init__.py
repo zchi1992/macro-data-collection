@@ -6,7 +6,6 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class DatasetView:
     source: str
-    grain: str
     measures: str
     dimensions: tuple[str, ...]
     asset_class: str

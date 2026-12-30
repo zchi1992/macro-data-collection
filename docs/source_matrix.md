@@ -27,8 +27,7 @@ Wind supports manual file imports only. The last three entries describe disabled
 
 ### Classification Criteria
 
-Start by describing what one row represents (its **grain**) and which fields identify that fact
-(its **business key**). Identify the measures, units and dimensions, then check when the fact
+Identify the **business key**, measures, units and dimensions. Check when the fact
 applies, when it became available and how the source reports corrections.
 
 | Record family | What one record describes | Example |
@@ -57,7 +56,7 @@ availability timestamps, missing values and revision rules against the source de
 | Another provider reports the same measure on a compatible basis | Map the provider symbol to the existing instrument and record the contract ID and version. |
 | A source corrects a value without changing its definition | Keep the contract version and append a data revision. An identical repeat preserves the first known availability. |
 | A source adds an optional field | Test old files and readers before accepting a compatible extension. |
-| The grain, key, unit or time meaning differs | Review whether a different mapping, contract version or separate dataset is required. |
+| The business key, unit or time meaning differs | Review whether a different mapping, contract version or separate dataset is required. |
 | The sample or definitions cannot establish compatibility | Keep permitted raw evidence and block standard publication until the mapping is reviewed. |
 
 See the [architecture invariants](architecture.md#architecture-invariants) for dataset

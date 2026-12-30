@@ -75,7 +75,7 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
-On 2026-12-29 the owner chose a dataset-only registry. Start from consumer questions and declare the grain using Kimball and Tidy Data principles. Domains maintain identifiers and terms as rows in reference datasets. Existing mappings remain available through the PostgreSQL transition. Retain physical v1 snapshots and give consumers named views with domain-specific measures. Shared calendar calculations stay internal pending admission of a calendar dataset.
+On 2026-12-29 the owner chose a dataset-only registry. Use consumer questions, Kimball and Tidy Data principles to guide dataset design. Domains maintain identifiers and terms as rows in reference datasets. Existing mappings remain available through the PostgreSQL transition. Retain physical v1 snapshots and give consumers named views with domain-specific measures. Shared calendar calculations stay internal pending admission of a calendar dataset.
 
 The lossless migration archive contains every SQL row, including quarantined versions. Standard files admit only valid and warning rows. Compare archived and eligible counts separately and block promotion on a mismatch with current or historical SQL reads.
 
@@ -85,7 +85,7 @@ On 2026-12-11 the implementation used an additive task branch. PostgreSQL, its e
 
 On 2026-12-11 the owner selected a single progress checklist. Each task uses numbered test, implementation, verification, and commit steps. Update the four living sections at each milestone so a new contributor can resume from this file.
 
-On 2026-12-11 the owner approved classification before schema design. Record families guide discovery; the grain, business key and time semantics evidenced by a source determine whether a dataset needs a contract. Keep tick trades/quotes and event/state-change feeds on the roadmap. Sector indexes are in scope as examples; theme baskets are excluded. Downstream models and research portfolios do not determine the platform taxonomy.
+On 2026-12-11 the owner approved classification before schema design. Record families guide discovery; the business key and time semantics evidenced by a source determine whether a dataset needs a contract. Keep tick trades/quotes and event/state-change feeds on the roadmap. Sector indexes are in scope as examples; theme baskets are excluded. Downstream models and research portfolios do not determine the platform taxonomy.
 
 Retain raw batches and all objects referenced by published releases. Market and fundamental revisions are assumed infrequent, with bounded overlap rather than full-history refreshes. These decisions preserve reproducibility without requiring continuous historical re-collection.
 
@@ -120,7 +120,7 @@ exporter reconcile every archived SQL identity, then publish and compare only us
 versions. Exercise collection, schedule and migration tests with a disposable database.
 
 Finally expose named domain views in `src/quant_data_client/` over the two existing
-release formats. Show consumers the grain, fields and units in `docs/datasets/`.
+release formats. Show consumers the fields and units in `docs/datasets/`.
 Check historical reads, cutoffs, registry snapshots and a clean wheel install. Run
 the checks in Concrete execution and validation, push the reviewed commits to
 PR #12 and report synthetic versus live coverage. Revert these commits to roll
@@ -137,7 +137,7 @@ A canonical ID is the project's stable instrument or series identifier; provider
 ## Dataset classification and contract admission
 
 
-Record the business topic (such as FX, rates, or equity sectors), record family, and update characteristics separately. For each candidate in `docs/source_matrix.md`, capture one row's meaning (its grain), the source and available sample, publication cadence, expected volume/change rate, revision behavior and admission status. Keep the source's existing verification and usage-rights status distinct from contract approval. A topic can span several families; polling daily says little about how many facts change.
+Record the business topic (such as FX, rates, or equity sectors), record family, and update characteristics separately. For each candidate in `docs/source_matrix.md`, capture the source and available sample, publication cadence, expected volume/change rate, revision behavior and admission status. Keep the source's existing verification and usage-rights status distinct from contract approval. A topic can span several families; polling daily says little about how many facts change.
 
 | Candidate record family | What one record describes | Example and distinguishing detail |
 | --- | --- | --- |
@@ -150,7 +150,7 @@ Record the business topic (such as FX, rates, or equity sectors), record family,
 
 These are six classification choices, with no quota for how many contracts to implement. Tick trades and quotes, and events and state changes, are future categories. Defer their field definitions, data collection and R2 layouts. A membership's effective interval or the time of a revision can still be recorded on the corresponding fact.
 
-For each admitted dataset, keep one human-maintained contract in Git under `config/contracts/<dataset_id>/v<version>.yaml`. Define the grain, business key (fields identifying one logical fact), field types and nullability, measures and units, dimensions or domain reference data, provenance, and quality rules. Document effective/observation time, external availability, ingestion time, revision identity and deduplication. If publication time is unknown, label first ingestion as the earliest observed availability; never infer a release timestamp from an observation date. Attach source mapping and fixture references, a partition policy and its rationale. Keep the field schema in the contract so it is maintained once.
+For each admitted dataset, keep one human-maintained contract in Git under `config/contracts/<dataset_id>/v<version>.yaml`. Define the business key (fields identifying one logical fact), field types and nullability, measures and units, dimensions or domain reference data, provenance, and quality rules. Document effective/observation time, external availability, ingestion time, revision identity and deduplication. If publication time is unknown, label first ingestion as the earliest observed availability; never infer a release timestamp from an observation date. Attach source mapping and fixture references, a partition policy and its rationale. Keep the field schema in the contract so it is maintained once.
 
 A hundred industry indexes with equivalent daily point semantics can share a contract and have separate rows in a domain reference dataset. A second provider can reuse that contract with a source mapping after checking index identity, units, calendar, return methodology and revision semantics. Constituent weights introduce a member identity and effective period, so they require a separate admission decision. If an incoming source conflicts with the contract, retain the raw evidence and block standard publication until a mapping correction, compatible extension, new version or separate dataset is reviewed. Adding a nullable attribute can be compatible after testing old files and readers. Changing a unit, key or time meaning requires an explicit compatibility decision. A corrected observation creates a data revision under the existing contract when its definition is unchanged.
 
@@ -244,7 +244,7 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 
 1. Write `test_ecb_mapping_preserves_quote_direction` using `tests/fixtures/ecb_exr.csv`. For 2026-07-01 require the value 1.1750 USD per EUR. Reject an inverted unit paired with the unchanged value. Run `uv run pytest -q tests/unit/test_dataset_contracts.py::test_ecb_mapping_preserves_quote_direction` and observe failure before adding the contract loader.
 2. Classify existing Treasury, NY Fed, FRED, ECB and Coinbase feeds from the source matrix and fixtures. Document the candidate families for future sources. For an authorized Wind file, admit its actual contents through the same process in Task 4. Record an open entry when a sample, definition or usage right is missing.
-3. Write the reusable contract template, implement loading and validation, and document onboarding in this order: identify the grain and business key, inspect representative source bytes and timestamps, compare with admitted contracts, update reference data or map the source where possible, then validate and approve any necessary contract. Mark the template as an example outside the published dataset registry.
+3. Write the reusable contract template, implement loading and validation, and document onboarding in this order: identify the business key, inspect representative source bytes and timestamps, compare with admitted contracts, update reference data or map the source where possible, then validate and approve any necessary contract. Mark the template as an example outside the published dataset registry.
 4. Exercise three sample-driven decisions. For ECB, map the series key and units separately from daily values. For Treasury, preserve the 10-year coordinate and 4.25 percent value in `tests/fixtures/treasury_yield_curve.xml`; prove an absent tenor is not zero. Document how the curve and tenor remain recoverable if stored in a shared observation contract. For Coinbase, verify the first candle in `tests/fixtures/coinbase_candles.json` has open 102, close 108 and volume 1234.5, and maps to a venue and UTC interval. When admitting an equity price source, test its contract with a representative sample: preserve each supplied price series and its adjustment basis, and leave an unavailable adjusted series missing in v1.
 5. Add cases for a second compatible series reusing a contract, conflicting unit/time semantics blocking publication, identical input producing no new fact and a corrected value retaining its previous version. Verify each admitted contract against its fixture and record the rationale for reuse or separation in the matrix. Leave future families at classification level until evidence supports a contract.
 6. Run `uv run pytest -q tests/unit/test_dataset_contracts.py tests/unit/test_domain.py tests/unit/test_adapters.py`. Expect all fixture values, units and temporal checks to pass.

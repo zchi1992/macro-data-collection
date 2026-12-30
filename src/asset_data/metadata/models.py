@@ -30,7 +30,6 @@ class DatasetContract(BaseModel):
     dataset_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     version: int = Field(ge=1)
     family: str
-    grain: str
     business_key: list[str] = Field(min_length=1)
     fields: dict[str, FieldSpec]
     measures: str

@@ -51,7 +51,6 @@ def describe(
         "source_dataset_id": release.dataset_id,
         "release_id": release.release_id,
         "contract_version": contract.version,
-        "grain": view.grain,
         "measures": view.measures,
         "time_semantics": (
             "Filter by observation_date. Observation times are UTC when known. "

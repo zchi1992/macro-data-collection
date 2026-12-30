@@ -1,7 +1,6 @@
 dataset_id: market_bars
 version: 1
 family: Interval market data
-grain: One registered spot product at one venue during a closed UTC daily interval.
 business_key: [instrument_id, provider_id, venue, interval, bar_time_utc]
 fields:
   instrument_id: {ref: instrument_id}

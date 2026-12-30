@@ -1,7 +1,6 @@
 dataset_id: series_observations
 version: 1
 family: Scalar observations, including separately identified curve coordinates
-grain: One provider's measure for one registered series and observation date.
 business_key: [instrument_id, provider_id, observation_date]
 fields:
   instrument_id: {ref: instrument_id}

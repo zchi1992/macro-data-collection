@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from asset_data.metadata.models import DatasetContract
 from asset_data.metadata.raw import RawManifest as RawManifest
@@ -50,6 +50,16 @@ class DatasetRelease(BaseModel):
     quality_report: dict[str, Any] = Field(default_factory=dict)
     outcomes: dict[str, SourceOutcome] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    @field_validator("contract_snapshot", mode="before")
+    @classmethod
+    def read_legacy_snapshot(
+        cls, value: dict[str, Any] | DatasetContract | None
+    ) -> dict[str, Any] | DatasetContract | None:
+        # Older immutable manifests include a retired description in the snapshot.
+        if isinstance(value, dict) and "grain" in value:
+            return {key: item for key, item in value.items() if key != "grain"}
+        return value
 
 
 class ReleasePointer(BaseModel):

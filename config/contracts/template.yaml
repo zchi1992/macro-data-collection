@@ -2,7 +2,6 @@
 dataset_id: example_series
 version: 1
 family: Scalar observations
-grain: Describe a single source fact in business terms.
 business_key: [instrument_id, provider, observation_date]
 fields:
   instrument_id: {type: string}

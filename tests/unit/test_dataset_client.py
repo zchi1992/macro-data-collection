@@ -418,7 +418,25 @@ def test_pinned_reader_reports_both_fixture_sources_after_partial_import(tmp_pat
     assert statuses["wind"]["last_success_at"] == INGESTED
 
 
-def test_domain_views_keep_observation_grain_pinned_metadata_and_units():
+def test_legacy_snapshot_description_is_ignored_only_when_reading_releases():
+    store = MemoryObjectStore()
+    release = publish(store, "initial", [observation()])
+    manifest = release.model_dump(mode="json")
+    snapshot = manifest["contract_snapshot"]
+    assert "grain" not in snapshot
+    snapshot["grain"] = "Legacy description"
+    store.put(
+        f"catalog/{SERIES}/releases/initial.json",
+        json.dumps(manifest).encode(),
+    )
+    resolved = ReleaseCatalog(store).resolve(SERIES, "initial")
+    assert resolved.contract_snapshot == release.contract_snapshot
+    snapshot["unknown"] = "unexpected"
+    with pytest.raises(ValueError, match="unknown"):
+        DatasetRelease.model_validate(manifest)
+
+
+def test_domain_views_keep_pinned_metadata_and_units():
     store = MemoryObjectStore()
     client = QuantDataClient(store)
     assert client.list_datasets() == []
@@ -446,6 +464,7 @@ def test_domain_views_keep_observation_grain_pinned_metadata_and_units():
     assert name in pinned.list_datasets()
     assert "daily_spot_bars" not in pinned.list_datasets()
     description = pinned.describe_dataset(name)
+    assert "grain" not in description
     assert description["release_id"] == "a"
     assert description["fields"]["oas_pct"]["type"] == "decimal"
     assert "percent" in description["measures"]
