@@ -27,7 +27,9 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
     curve = registry.get_dataset(CURVE, 1)
     funding = registry.get_dataset(FUNDING, 1)
     assert curve.fields["provider_code"] == funding.fields["provider_code"]
-    assert curve.fields["provider_code"].description
+    assert curve.fields["provider_code"].type == "string"
+    assert "description" not in curve.model_dump_json()
+    assert "description" not in funding.model_dump_json()
     assert curve.fields["yield_pct"].unit == funding.fields["rate_pct"].unit == "percent"
     assert curve.primary_key == ["observation_date", "tenor"]
     assert funding.primary_key == ["observation_date", "instrument_id"]
@@ -42,12 +44,12 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
 def test_invalid_definitions_are_rejected(tmp_path, bad):
     copytree("config", tmp_path / "config")
     root = tmp_path / "config"
-    path = root / "datasets/rates/us/overnight_rates.yaml"
+    path = root / "datasets/rates.yaml"
     doc = yaml.safe_load(path.read_text())
     if bad == "typo":
-        doc["fields"]["provider"] = {"ref": "typo"}
+        doc["us"][FUNDING]["fields"]["provider"] = {"ref": "typo"}
     if bad == "key":
-        doc["primary_key"] = ["release_at"]
+        doc["us"][FUNDING]["primary_key"] = ["release_at"]
     if bad == "duplicate":
         path = path.with_name("duplicate.yaml")
     path.write_text(yaml.safe_dump(doc))
@@ -58,9 +60,9 @@ def test_invalid_definitions_are_rejected(tmp_path, bad):
 def test_independent_physical_datasets_and_pinned_versions(tmp_path):
     root = tmp_path / "config"
     copytree("config", root)
-    path = root / "datasets/rates/us/overnight_rates.yaml"
+    path = root / "datasets/rates.yaml"
     doc = yaml.safe_load(path.read_text())
-    doc["version"] = 2
+    doc["us"][FUNDING]["version"] = 2
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
     ref = root / "instruments.yaml"
     ref.write_text(
@@ -133,8 +135,8 @@ def test_duplicate_tenor_cannot_collapse_distinct_treasury_instruments(tmp_path)
 def test_loader_rejects_absent_fields_section(tmp_path):
     root = tmp_path / "config"
     copytree("config", root)
-    path = root / "datasets/rates/us/overnight_rates.yaml"
-    path.write_text("dataset_id: incomplete\nversion: 1\n")
+    path = root / "datasets/rates.yaml"
+    path.write_text("us:\n  incomplete:\n    version: 1\n")
     with pytest.raises(ValueError, match="fields"):
         DatasetRegistry(root)
 
@@ -146,11 +148,48 @@ def test_new_structure_cannot_reuse_published_version(tmp_path):
     first = runner.ingest(FUNDING, feeds, DAY, DAY, "first", NOW)
     root = tmp_path / "config"
     copytree("config", root)
-    path = root / "datasets/rates/us/overnight_rates.yaml"
+    path = root / "datasets/rates.yaml"
     doc = yaml.safe_load(path.read_text())
-    doc["primary_key"] = ["observation_date"]
+    doc["us"][FUNDING]["primary_key"] = ["observation_date"]
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
     changed = CollectionRunner(store, Settings(config_root=root), fixture=True)
     with pytest.raises(ValueError, match="new version"):
         changed.ingest(FUNDING, feeds, DAY, DAY, "change", NOW.replace(hour=1))
     assert runner.catalog.resolve(FUNDING).release_id == first.release_id
+
+
+def test_grouped_definitions_allow_parent_directories(tmp_path):
+    copytree("config", tmp_path / "config")
+    root = tmp_path / "config"
+    path = root / "datasets/rates.yaml"
+    assert list(yaml.safe_load(path.read_text())["us"]) == [CURVE, FUNDING]
+    assert "description" not in path.read_text() + (root / "fields.yaml").read_text()
+    before = DatasetRegistry(root)
+    nested = path.parent / "macro" / "fixed_income" / path.name
+    nested.parent.mkdir(parents=True)
+    path.rename(nested)
+    after = DatasetRegistry(root)
+    for name in (CURVE, FUNDING):
+        assert after.group(name) == ("rates", "us")
+        assert before.get_dataset(name) == after.get_dataset(name)
+
+
+def test_repeated_key_in_category_cannot_hide_a_dataset(tmp_path):
+    copytree("config", tmp_path / "config")
+    path = tmp_path / "config/datasets/rates.yaml"
+    path.write_text(path.read_text() + "  us_overnight_rates: {}\n")
+    with pytest.raises(ValueError, match="Duplicate"):
+        DatasetRegistry(tmp_path / "config")
+
+
+def test_older_v1_snapshots_with_prose_are_readable():
+    from asset_data.metadata.manifests import DatasetRelease
+
+    snapshot = DatasetRegistry().get_dataset(FUNDING).model_dump()
+    snapshot["description"] = "Original SOFR notes"
+    snapshot["fields"]["rate_pct"]["description"] = "Original field notes"
+    release = DatasetRelease.model_validate(
+        dict(dataset_id=FUNDING, release_id="old", files=[], contract_snapshot=snapshot)
+    )
+    assert release.contract_snapshot.measure == "rate_pct"
+    assert "description" not in release.model_dump_json()

@@ -1,0 +1,36 @@
+us:
+  us_treasury_par_yield_curve:
+    version: 1
+    name: Treasury par yield curve
+    frequency: Daily on Treasury business days
+    primary_key: [observation_date, tenor]
+    fields:
+      instrument_id: {ref: instrument_id}
+      observation_date: {ref: observation_date}
+      observation_time: {ref: observation_time}
+      curve_id: {type: string}
+      tenor: {type: string}
+      yield_pct: {type: decimal, unit: percent}
+      unit: {ref: unit}
+      provider: {ref: provider}
+      provider_code: {ref: provider_code}
+      release_at: {ref: release_at}
+      ingested_at: {ref: ingested_at}
+      quality_flags: {ref: quality_flags}
+
+  us_overnight_rates:
+    version: 1
+    name: Overnight funding rates
+    frequency: Daily on New York Fed publication days
+    primary_key: [observation_date, instrument_id]
+    fields:
+      instrument_id: {ref: instrument_id}
+      observation_date: {ref: observation_date}
+      observation_time: {ref: observation_time}
+      rate_pct: {type: decimal, unit: percent}
+      unit: {ref: unit}
+      provider: {ref: provider}
+      provider_code: {ref: provider_code}
+      release_at: {ref: release_at}
+      ingested_at: {ref: ingested_at}
+      quality_flags: {ref: quality_flags}

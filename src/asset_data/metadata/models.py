@@ -13,7 +13,8 @@ class FieldSpec(BaseModel):
 
     type: Literal["string", "date", "time", "timestamp", "decimal", "integer", "list[string]"]
     nullable: bool = False
-    description: str | None = None
+    # Accept notes from early v1 manifests without publishing them again.
+    description: str | None = Field(default=None, exclude=True)
     unit: str | None = None
 
 
@@ -30,7 +31,8 @@ class DatasetDefinition(BaseModel):
     dataset_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     version: int = Field(ge=1, strict=True)
     name: str
-    description: str
+    # Accept notes from early v1 manifests without publishing them again.
+    description: str | None = Field(default=None, exclude=True)
     frequency: str
     primary_key: list[str] = Field(min_length=1)
     fields: dict[str, FieldSpec]

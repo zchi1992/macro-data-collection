@@ -1,5 +1,6 @@
 """Resolve versioned business datasets without loading the instrument inventory."""
 
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,7 +15,23 @@ FUNDING = "us_overnight_rates"
 class DatasetRegistry:
     def __init__(self, config_root: Path | None = None) -> None:
         self.root = (config_root or default_config_root()).resolve()
-        self._definitions = _definitions(self.root)
+        self._definitions: dict[tuple[str, int], DatasetDefinition] = {}
+        self._groups: dict[tuple[str, int], tuple[str, str]] = {}
+        shared = _document(self.root / "fields.yaml")
+        for path in sorted((self.root / "datasets").rglob("*.yaml")):
+            for region, entries in _document(path).items():
+                for dataset_id, spec in _mapping(entries, path).items():
+                    definition = _definition(dataset_id, spec, shared, self.root, path)
+                    key = dataset_id, definition.version
+                    if key in self._definitions:
+                        raise ValueError(f"Duplicate dataset definition {key} at {path}")
+                    self._definitions[key] = definition
+                    self._groups[key] = path.stem, region
+
+    def group(self, dataset_id: str) -> tuple[str, str]:
+        """Return the current category and region independently of storage identity."""
+        definition = self.get_dataset(dataset_id)
+        return self._groups[dataset_id, definition.version]
 
     def list_datasets(self) -> tuple[str, ...]:
         return tuple(sorted({name for name, _ in self._definitions}))
@@ -27,32 +44,49 @@ class DatasetRegistry:
         return self._definitions[dataset_id, version].model_copy(deep=True)
 
 
+class _UniqueLoader(yaml.SafeLoader):
+    """Prevent an accidental repeated region, dataset or field from overwriting data."""
+
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Hashable, Any]:
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise ValueError(f"Duplicate YAML key near {node.start_mark}")
+        return mapping
+
+
+def _mapping(value: Any, path: Path) -> dict[str, Any]:
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"Expected a non-empty mapping in {path}")
+    data = cast(dict[str, Any], value)
+    if any(type(key) is not str or not key.strip() for key in data):
+        raise ValueError(f"Expected string keys in {path}")
+    return data
+
+
 def _document(path: Path) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError(f"Expected a mapping in {path}")
-    return cast(dict[str, Any], data)
+    with path.open(encoding="utf-8") as stream:
+        return _mapping(yaml.load(stream, Loader=_UniqueLoader), path)
 
 
-def _definitions(root: Path) -> dict[tuple[str, int], DatasetDefinition]:
-    shared = _document(root / "fields.yaml")
-    result: dict[tuple[str, int], DatasetDefinition] = {}
-    for path in sorted((root / "datasets").rglob("*.yaml")):
-        document = _document(path)
-        if not isinstance(document.get("fields"), dict):
-            raise ValueError(f"Expected a fields mapping in {path}")
-        fields: dict[str, Any] = document["fields"]
-        for name, spec in fields.items():
-            if isinstance(spec, dict) and "ref" in spec:
-                if len(cast(dict[str, Any], spec)) != 1 or not isinstance(spec["ref"], str):
-                    raise ValueError(f"Invalid field reference for {name} in {path}")
-                ref = spec["ref"]
-                if ref not in shared:
-                    raise ValueError(f"Unknown shared field {ref} in {path}")
-                fields[name] = shared[ref]
-        definition = DatasetDefinition.model_validate(document | {"config_root": root})
-        key = definition.dataset_id, definition.version
-        if key in result:
-            raise ValueError(f"Duplicate dataset definition {key} at {path}")
-        result[key] = definition
-    return result
+def _definition(
+    dataset_id: str, spec: Any, shared: dict[str, Any], root: Path, path: Path
+) -> DatasetDefinition:
+    document = _mapping(spec, path)
+    if "dataset_id" in document:
+        raise ValueError(f"Use the mapping key for dataset_id in {path}")
+    if not isinstance(document.get("fields"), dict):
+        raise ValueError(f"Expected a fields mapping in {path}")
+    fields = _mapping(document["fields"], path).copy()
+    for name, field in fields.items():
+        if isinstance(field, dict) and "ref" in field:
+            if len(cast(dict[str, Any], field)) != 1 or not isinstance(field["ref"], str):
+                raise ValueError(f"Invalid field reference for {name} in {path}")
+            ref = field["ref"]
+            if ref not in shared:
+                raise ValueError(f"Unknown shared field {ref} in {path}")
+            fields[name] = shared[ref]
+    return DatasetDefinition.model_validate(
+        document | {"dataset_id": dataset_id, "fields": fields, "config_root": root}
+    )

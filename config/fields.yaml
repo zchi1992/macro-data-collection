@@ -1,10 +1,10 @@
 # Only fields referenced by a dataset become public columns.
-instrument_id: {type: string, description: Stable identifier for the underlying series.}
-provider: {type: string, description: Upstream data provider.}
-provider_code: {type: string, description: Identifier in the source response or mapping.}
-observation_date: {type: date, description: Date of the observation or start of the observed interval.}
-observation_time: {type: time, nullable: true, description: UTC time of the observation or interval start when supplied.}
-release_at: {type: timestamp, nullable: true, description: Actual publication timestamp supplied by the provider in UTC.}
-ingested_at: {type: timestamp, description: Original UTC capture time.}
-quality_flags: {type: "list[string]", description: Distinct rule IDs for warnings on this row. Empty when no rules flagged it.}
-unit: {type: string, description: Unit of the reported measure.}
+instrument_id: {type: string}
+provider: {type: string}
+provider_code: {type: string}
+observation_date: {type: date}
+observation_time: {type: time, nullable: true}
+release_at: {type: timestamp, nullable: true}
+ingested_at: {type: timestamp}
+quality_flags: {type: "list[string]"}
+unit: {type: string}

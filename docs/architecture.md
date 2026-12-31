@@ -57,17 +57,23 @@ and uses `config/instruments.yaml` for the existing feeds and their source mappi
 The PostgreSQL `registry sync` command still imports those rows.
 
 The [dataset dictionary](datasets/index.md) covers two independent Parquet datasets.
-The registry resolves their definitions from `config/datasets/rates/us/` and
-expands explicit references to `config/fields.yaml`. The same definitions drive
-validation, writing, reading and dictionary generation. Each release pins the
-resolved definition and source references. The object path `catalog/registry/`
-stores those references.
+The registry scans `config/datasets/` recursively. The filename gives the economic
+category, the first key selects the region and the next key is the global dataset ID.
+For example, [rates.yaml](../config/datasets/rates.yaml) groups both definitions
+under `us`. Add parent directories to organize larger categories without changing
+IDs, versions or storage paths.
+
+The registry expands references to [shared fields](../config/fields.yaml) for
+validation, writing and reading. Each release pins the resolved definition and
+source references. The object path `catalog/registry/` stores those references.
+The dictionary generator joins the definitions with [descriptions](datasets/descriptions.yaml).
+Editing that prose leaves release metadata unchanged.
 
 ```text
 .
 ├── .github/workflows/         CI, collection triggers and pull request automation
 ├── config/
-│   ├── datasets/             Business datasets grouped by domain and country
+│   ├── datasets/             Economic categories grouped internally by region
 │   ├── fields.yaml           Reusable field definitions
 │   ├── providers.yaml         Enabled providers and upstream request settings
 │   ├── schedules.yaml         Collection windows, retries and catch-up policies

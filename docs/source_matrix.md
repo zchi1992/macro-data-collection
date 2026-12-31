@@ -72,9 +72,9 @@ remain in the legacy collector inventory and in the lossless migration archive.
 
 | Provider | Dataset | Mapping and sample |
 |---|---|---|
-| US Treasury | [Treasury par yield curve](../config/datasets/rates/us/treasury_yield_curve.yaml) | Read 3M, 2Y, 5Y, 10Y and 30Y from the [daily curve](../tests/fixtures/treasury_yield_curve.xml). Keep percent units and omit missing points. |
-| NY Fed | [Overnight funding rates](../config/datasets/rates/us/overnight_rates.yaml) | Select SOFR from the [reference rates](../tests/fixtures/ny_fed_rates.json) by effective date. Retain the revision indicator. |
-| FRED | [Overnight funding rates](../config/datasets/rates/us/overnight_rates.yaml) | Use SOFR as a backup. Preserve [gaps and ALFRED vintage dates](../tests/fixtures/fred_observations.json). |
+| US Treasury | [Treasury par yield curve](../config/datasets/rates.yaml) | Read 3M, 2Y, 5Y, 10Y and 30Y from the [daily curve](../tests/fixtures/treasury_yield_curve.xml). Keep percent units and omit missing points. |
+| NY Fed | [Overnight funding rates](../config/datasets/rates.yaml) | Select SOFR from the [reference rates](../tests/fixtures/ny_fed_rates.json) by effective date. Retain the revision indicator. |
+| FRED | [Overnight funding rates](../config/datasets/rates.yaml) | Use SOFR as a backup. Preserve [gaps and ALFRED vintage dates](../tests/fixtures/fred_observations.json). |
 
 For comparison, the corresponding FRED constant maturity codes are `DGS3MO`,
 `DGS2`, `DGS5`, `DGS10` and `DGS30`. These feeds are outside the active schedule.

@@ -1,0 +1,23 @@
+categories:
+  rates: Interest rates
+regions:
+  us: United States
+
+datasets:
+  us_treasury_par_yield_curve: Compare nominal US Treasury par yields across maturities. Missing tenors have no row.
+  us_overnight_rates: Track the Secured Overnight Financing Rate (SOFR) by effective date. The New York Fed normally publishes it around 08:00 Eastern time on the next business day.
+
+fields:
+  curve_id: US_TREASURY_PAR identifies the nominal par yield curve.
+  tenor: Time to maturity in months (M) or years (Y).
+  yield_pct: Treasury par yield. A value of 4.25 means 4.25%.
+  rate_pct: Annualized overnight rate. A value of 3.68 means 3.68%.
+  instrument_id: Stable identifier for the underlying series.
+  provider: Upstream data provider.
+  provider_code: Identifier in the source response or mapping.
+  observation_date: Date of the observation or start of the observed interval.
+  observation_time: UTC time of the observation or interval start when supplied.
+  release_at: Actual publication timestamp supplied by the provider in UTC.
+  ingested_at: Original UTC capture time.
+  quality_flags: Distinct rule IDs for warnings on this row. Empty when no rules flagged it.
+  unit: Unit of the reported measure.

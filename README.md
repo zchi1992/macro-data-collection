@@ -17,7 +17,8 @@ ID 采集、归档、校验和版本化保存市场、利率、信用、外汇�
 
 The first R2 edition publishes two independent [US rates datasets](docs/datasets/index.md).
 The Treasury curve covers 3M, 2Y, 5Y, 10Y and 30Y. Overnight funding covers SOFR.
-Regenerate the dictionary with
+Edit [rates and their fields](config/datasets/rates.yaml) for schema changes and
+[descriptions](docs/datasets/descriptions.yaml) for reader guidance. Regenerate the dictionary with
 `uv run python scripts/generate_dataset_dictionary.py > docs/datasets/index.md`.
 
 From a checkout with Python 3.13 and uv, use Treasury and FRED samples to exercise the

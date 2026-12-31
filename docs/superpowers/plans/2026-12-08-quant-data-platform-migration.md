@@ -22,7 +22,7 @@ Other assets have no first-edition standard release. Earlier task notes and
 examples describing generic staging files record the previous rehearsal.
 
 Work in the existing PR worktree. First replace the two staging schemas and
-seven views with two YAML definitions under `config/datasets/rates/us/` and
+seven views with two definitions in `config/datasets/rates.yaml` and
 `config/fields.yaml`. Validate each definition, mapping and physical schema.
 Next route schedules and collection to independent releases. Query each pinned
 definition directly and generate the dictionary from the same metadata.
@@ -38,7 +38,7 @@ Do not change production pointers or remove old files.
 - Standard releases use immutable Parquet objects plus immutable release manifests and a per-dataset `latest.json` pointer.
 - Only validated files can enter a release. If validation of the assembled release fails, preserve `latest.json`. A valid update from one source may publish alongside a recorded failure from another.
 - Keep raw batches and all standard objects referenced by a release; automatic cleanup is limited to abandoned temporary uploads.
-- Each dataset contract documents what its source values mean and how missing values are represented.
+- The dataset dictionary documents what source values mean and how missing values are represented.
 - Assume market and fundamental history revisions are infrequent: do not schedule full-history refreshes; use bounded overlap for gap detection and publish changed records as new versions. Low-frequency revisable macro series use configured bounded lookback.
 - Wind upload is manual and subject to data-use authorization; do not put Wind credentials or exports in GitHub.
 - Downstream consumers read files/manifests directly. Do not build a query API or application-specific exporter in this migration.
@@ -62,6 +62,12 @@ Before migration, the repository is a Python cross-asset collection application 
 The highest priorities are data contracts, recoverable R2 publication, partition layout, and scheduling. The first milestone includes Tasks 1–3 and proves publication and scheduler recovery with fixtures. The second milestone integrates collection and readers in Tasks 4–5. The third migrates historical data in Task 6. Renaming is the final milestone in Task 7, after the data path has been accepted.
 
 ## Progress
+
+- [x] (2026-12-31) Grouped US definitions in `config/datasets/rates.yaml` by region
+  and moved prose to `docs/datasets/`. All 182 tests passed, including nested
+  discovery and duplicate key checks. The installed wheel replayed both v1
+  releases from `a03be17` and the generated dictionary was byte-identical.
+  Upgrade readers before writing new manifests. No Parquet rewrite is required.
 
 - [x] (2026-12-30) Replaced generic staging datasets with independent Treasury and SOFR releases for PR #12. All 179 tests passed with disposable PostgreSQL 18. Static checks and documentation validators passed. The offline schedule published both datasets and an installed wheel reproduced both releases using the dictionary example. Live collection, private R2 and full owner history remain unverified.
 
@@ -97,7 +103,7 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 ## Decision Log
 
 The owner narrowed the first edition to US Treasury par yields and overnight funding.
-Use `config/datasets/rates/us/` as the sole source of public field, key and unit
+Use `config/datasets/rates.yaml` as the sole source of public field, key and unit
 definitions. Mappings select a dataset and version. A release pins that definition.
 Use a new version for schema or semantic changes and a new release for observations
 and corrections. Keep dataset-specific release IDs and retain the old staging
@@ -174,8 +180,10 @@ Record the business topic (such as FX, rates, or equity sectors), record family,
 
 These are six classification choices, with no quota for how many contracts to implement. Tick trades and quotes, and events and state changes, are future categories. Defer their field definitions, data collection and R2 layouts. A membership's effective interval or the time of a revision can still be recorded on the corresponding fact.
 
-Keep one YAML definition per business dataset in `config/datasets/<domain>/<country>/`.
-Declare its ID, name, version, frequency, primary key, fields and units. Reference
+Group definitions by economic category in `config/datasets/<category>.yaml`.
+Use region and dataset ID as successive keys. Parent directories are optional.
+Keep dataset and field descriptions in `docs/datasets/descriptions.yaml`.
+Declare each dataset's name, version, frequency, primary key, fields and units. Reference
 `config/fields.yaml` explicitly where appropriate. Document source evidence in
 `docs/source_matrix.md`. Rebuild the dictionary using
 `uv run python scripts/generate_dataset_dictionary.py > docs/datasets/index.md`.
@@ -268,7 +276,7 @@ Create new task branches with the `agent/` prefix. Follow `AGENTS.md` for the ap
 ### Task 1: Classify and admit datasets using source samples
 
 
-Use `config/fields.yaml`, `config/datasets/rates/us/`, `src/asset_data/metadata/`
+Use `config/fields.yaml`, `config/datasets/rates.yaml`, `src/asset_data/metadata/`
 and `tests/unit/test_dataset_contracts.py`. Check the mapped 10Y curve point,
 missing tenors, SOFR effective dates and FRED revision history. Reject unrelated
 feeds and invalid units. Resolve definitions by dataset ID and integer version
