@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, time
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from typing import Any, cast
 
 from asset_data.domain import (
@@ -12,6 +12,7 @@ from asset_data.domain import (
     VintageSource,
 )
 from asset_data.metadata.references import InstrumentConfig, ProviderSymbolConfig
+from asset_data.process.parsers.rates import RateFields
 from asset_data.providers.base import ProviderSchemaError
 
 PARSER_VERSION = "fred-json-v1"
@@ -23,6 +24,7 @@ def parse(
     instrument: InstrumentConfig,
 ) -> SeriesObservationBatch:
     fetched_at = raw.fetched_at
+    fields = RateFields.resolve(mapping, date="date", value="value")
     try:
         raw_document: object = json.loads(raw.content)
         if not isinstance(raw_document, dict):
@@ -42,12 +44,13 @@ def parse(
                 mapping,
                 instrument,
                 fetched_at,
+                fields,
                 official_vintages="output_type" in raw.request_params,
             )
             if parsed is not None:
                 records.append(parsed)
             else:
-                missing.add(date.fromisoformat(str(item.get("date"))))
+                missing.add(date.fromisoformat(str(item.get(fields.date))))
     except ProviderSchemaError as error:
         error.attach_raw(raw)
         raise
@@ -67,15 +70,18 @@ def _normalize_item(
     mapping: ProviderSymbolConfig,
     instrument: InstrumentConfig,
     fetched_at: datetime,
+    fields: RateFields,
     *,
     official_vintages: bool,
 ) -> SeriesObservation | None:
-    raw_value = item.get("value")
+    if fields.value not in item or fields.date not in item:
+        raise ProviderSchemaError("Missing mapped FRED observation field")
+    raw_value = item[fields.value]
     if raw_value in (None, "."):
         return None
     try:
-        value = Decimal(str(raw_value))
-        observation_date = date.fromisoformat(str(item["date"]))
+        value = fields.parse(raw_value)
+        observation_date = date.fromisoformat(str(item[fields.date]))
     except (InvalidOperation, KeyError, ValueError):
         raise ProviderSchemaError("Invalid FRED observation") from None
     realtime_start_raw = item.get("realtime_start") if official_vintages else None

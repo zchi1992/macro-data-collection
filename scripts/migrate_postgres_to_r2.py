@@ -33,15 +33,15 @@ from asset_data.domain import SeriesObservation
 from asset_data.metadata.facts import history_row
 from asset_data.metadata.manifests import DatasetRelease
 from asset_data.metadata.models import DatasetDefinition, default_config_root
-from asset_data.metadata.registry import CURVE, FUNDING, DatasetRegistry
-from asset_data.process.normalize import standardize_record
-from asset_data.registry.loader import (
+from asset_data.metadata.references import (
     InstrumentConfig,
     ProviderConfig,
     ProviderSymbolConfig,
-    Registry,
-    load_registry,
+    SourceReferences,
+    load_references,
 )
+from asset_data.metadata.registry import CURVE, FUNDING, DatasetRegistry
+from asset_data.process.normalize import standardize_record
 from asset_data.release.catalog import ReleaseCatalog
 from asset_data.settings import Settings
 from asset_data.storage import schema
@@ -118,7 +118,9 @@ def _transfer(
     return False
 
 
-def _registry(connection: Connection, approved: Registry, report: Reconciliation) -> Registry:
+def _registry(
+    connection: Connection, approved: SourceReferences, report: Reconciliation
+) -> SourceReferences:
     def rows(model, table):
         statement = select(*(table.c[name] for name in model.model_fields))
         return [
@@ -126,7 +128,7 @@ def _registry(connection: Connection, approved: Registry, report: Reconciliation
             for row in connection.execute(statement.order_by(*table.primary_key)).mappings()
         ]
 
-    registry = Registry(
+    registry = SourceReferences(
         providers=rows(ProviderConfig, schema.providers),
         instruments=rows(InstrumentConfig, schema.instruments),
         mappings=rows(ProviderSymbolConfig, schema.provider_symbols),
@@ -656,7 +658,7 @@ def migrate(
         }
         report.snapshot_id = sha256(_encode(inventory)).hexdigest()
         refs = _archive_raw(connection, raw_root, store, report, verify_only)
-        approved = load_registry(default_config_root())
+        approved = load_references(default_config_root())
         registry = _registry(connection, approved, report)
         registry_key = f"catalog/registry/{registry.version}.json"
         _transfer(target, registry_key, registry.model_dump_json().encode(), report, verify_only)

@@ -208,6 +208,14 @@ tests also run in the regular unit suite.
 
 ## Legacy PostgreSQL operations
 
+The legacy `registry validate` and `registry sync` commands use the
+[frozen SQL seed](../src/asset_data/registry/postgres_seed.yaml) and provider
+settings. Use sync only when initializing the old collector. Never sync a
+restored database before export. The exporter reads its actual instruments,
+codes and priorities and checks them against the
+[active dataset mappings](../config/mappings/rates.yaml) for publication.
+Changing the SQL seed cannot enable an R2 feed.
+
 ## 初始化
 
 ```bash

@@ -1,3 +1,6 @@
+# Frozen compatibility rows for PostgreSQL registry sync and the SQL collector.
+# The migration reads actual rows from the restored database.
+# New collection and publication use config/mappings/ exclusively.
 instruments:
   # Global equity indices
   - {instrument_id: EQ_US_SP500, display_name_zh: 标普500, display_name_en: S&P 500, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNYS, price_type: index_close, unit: index_points, metadata_json: {price_basis: published_price_index}, availability_status: verified}
@@ -70,13 +73,13 @@ instruments:
 mappings:
   - {instrument_id: FX_EURUSD, provider_id: wind, provider_symbol: EURUSD.FX, dataset: manual_export, priority: 999, notes: Synthetic manual mapping. Actual export definition and usage authorization must be verified separately.}
   - {instrument_id: EQ_US_SP500, provider_id: fred, provider_symbol: SP500, dataset: series_observations, priority: 20, verified_at: "2026-07-30T00:00:00Z", notes: Officially distributed close-only series; not OHLC.}
-  - {instrument_id: RATE_US_TSY_3M, provider_id: us_treasury, provider_symbol: BC_3MONTH, dataset: daily_treasury_yield_curve, transform_json: {dataset_id: us_treasury_par_yield_curve, version: 2, tenor: 3M}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
-  - {instrument_id: RATE_US_TSY_2Y, provider_id: us_treasury, provider_symbol: BC_2YEAR, dataset: daily_treasury_yield_curve, transform_json: {dataset_id: us_treasury_par_yield_curve, version: 2, tenor: 2Y}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
-  - {instrument_id: RATE_US_TSY_5Y, provider_id: us_treasury, provider_symbol: BC_5YEAR, dataset: daily_treasury_yield_curve, transform_json: {dataset_id: us_treasury_par_yield_curve, version: 2, tenor: 5Y}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
-  - {instrument_id: RATE_US_TSY_10Y, provider_id: us_treasury, provider_symbol: BC_10YEAR, dataset: daily_treasury_yield_curve, transform_json: {dataset_id: us_treasury_par_yield_curve, version: 2, tenor: 10Y}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
-  - {instrument_id: RATE_US_TSY_30Y, provider_id: us_treasury, provider_symbol: BC_30YEAR, dataset: daily_treasury_yield_curve, transform_json: {dataset_id: us_treasury_par_yield_curve, version: 2, tenor: 30Y}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
-  - {instrument_id: RATE_US_SOFR, provider_id: ny_fed, provider_symbol: "525", dataset: reference_rates, transform_json: {dataset_id: us_overnight_rates, version: 2}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
-  - {instrument_id: RATE_US_SOFR, provider_id: fred, provider_symbol: SOFR, dataset: series_observations, transform_json: {dataset_id: us_overnight_rates, version: 2}, priority: 20, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_3M, provider_id: us_treasury, provider_symbol: BC_3MONTH, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_2Y, provider_id: us_treasury, provider_symbol: BC_2YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_5Y, provider_id: us_treasury, provider_symbol: BC_5YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_10Y, provider_id: us_treasury, provider_symbol: BC_10YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_TSY_30Y, provider_id: us_treasury, provider_symbol: BC_30YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_SOFR, provider_id: ny_fed, provider_symbol: "525", dataset: reference_rates, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: RATE_US_SOFR, provider_id: fred, provider_symbol: SOFR, dataset: series_observations, priority: 20, verified_at: "2026-07-30T00:00:00Z"}
   - {instrument_id: CREDIT_US_IG_OAS, provider_id: fred, provider_symbol: BAMLC0A0CM, dataset: series_observations, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
   - {instrument_id: CREDIT_US_HY_OAS, provider_id: fred, provider_symbol: BAMLH0A0HYM2, dataset: series_observations, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
   - {instrument_id: FX_EURUSD, provider_id: ecb, provider_symbol: "EXR/D.USD.EUR.SP00.A", dataset: sdmx, priority: 1, verified_at: "2026-07-30T00:00:00Z"}

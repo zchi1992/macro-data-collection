@@ -65,15 +65,17 @@ and time conventions.
 
 ### Dataset mapping
 
-Only the feeds below publish to the first R2 edition. The
-[source mappings](../config/instruments.yaml) select a definition using
-`transform_json.dataset_id` and `transform_json.version`. Other instruments
-remain in the legacy collector inventory and in the lossless migration archive.
+The [rates mappings](../config/mappings/rates.yaml) select a dataset version,
+resource and priority for each feed below. `series` maps provider codes to
+identifiers and `table` maps Treasury columns to tenors. The processor reads
+`fields` and converts `units` into the measure's declared unit. See the
+[dataset dictionary](datasets/index.md) for the resulting field origins.
+The legacy PostgreSQL inventory does not grant publication access.
 
 | Provider | Dataset | Mapping and sample |
 |---|---|---|
 | US Treasury | [Treasury par yield curve](../config/datasets/rates.yaml) | Read 3M, 2Y, 5Y, 10Y and 30Y from the [daily curve](../tests/fixtures/treasury_yield_curve.xml). Keep percent units and omit missing points. |
-| NY Fed | [Overnight funding rates](../config/datasets/rates.yaml) | Select SOFR from the [reference rates](../tests/fixtures/ny_fed_rates.json) by effective date. Retain the revision indicator. |
+| NY Fed | [Overnight funding rates](../config/datasets/rates.yaml) | Select `type=SOFR` from the [reference rates](../tests/fixtures/ny_fed_rates.json) by effective date. Retain the revision indicator. |
 | FRED | [Overnight funding rates](../config/datasets/rates.yaml) | Use SOFR as a backup. Preserve [gaps and ALFRED vintage dates](../tests/fixtures/fred_observations.json). |
 
 For comparison, the corresponding FRED constant maturity codes are `DGS3MO`,
@@ -83,7 +85,7 @@ mapping used to test file parsing. No Wind feed is admitted.
 
 ## Data Coverage and Availability
 
-As of 2026-07-30, 13 of the 58 registered instruments had verified primary sources and 45
+As of 2026-07-30, 13 of the 58 instruments in the legacy PostgreSQL inventory had verified primary sources and 45
 were pending. Nine of the 13 use public endpoints without credentials. The other four use FRED
 and require an API key.
 

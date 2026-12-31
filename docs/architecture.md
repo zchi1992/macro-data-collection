@@ -74,6 +74,7 @@ flowchart TD
 │   │   ├── metadata/
 │   │   │   ├── models.py
 │   │   │   ├── registry.py
+│   │   │   ├── mappings.py
 │   │   │   ├── references.py
 │   │   │   └── manifests.py
 │   │   ├── providers/

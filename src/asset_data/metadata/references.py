@@ -6,12 +6,13 @@ import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from asset_data.metadata.registry import CURVE
+from asset_data.metadata.mappings import Dimensions, iter_sources
+from asset_data.metadata.models import DatasetDefinition
+from asset_data.metadata.registry import CURVE, FUNDING, read_document
 
 
 class ProviderConfig(BaseModel):
@@ -105,7 +106,7 @@ class SourceReferences(BaseModel):
             and (provider_id is None or mapping.provider_id == provider_id)
         ]
         if not candidates:
-            raise KeyError(f"No enabled mapping for {instrument_id}")
+            raise KeyError(f"No admitted mapping for {instrument_id}")
         return min(candidates, key=lambda mapping: (mapping.priority, mapping.provider_id))
 
     def instrument(self, instrument_id: str) -> InstrumentConfig:
@@ -115,28 +116,87 @@ class SourceReferences(BaseModel):
         raise KeyError(f"Unknown instrument {instrument_id}")
 
 
-def load_references(config_root: Path) -> SourceReferences:
-    provider_document = _load_yaml(config_root / "providers.yaml")
-    instrument_document = _load_yaml(config_root / "instruments.yaml")
-    registry = SourceReferences(
-        providers=provider_document["providers"],
-        instruments=instrument_document["instruments"],
-        mappings=instrument_document.get("mappings", []),
+def _rate_instrument(definition: DatasetDefinition, point: Dimensions) -> InstrumentConfig:
+    """Project the v2 rates dimensions into the stable IDs used by existing clients."""
+    if definition.dataset_id == CURVE and point.tenor and point.instrument_id is None:
+        tenor = point.tenor
+        number = tenor[:-1]
+        months = tenor.endswith("M")
+        identifier = f"RATE_US_TSY_{tenor}"
+        name = f"U.S. Treasury {number}-{'Month' if months else 'Year'}"
+        label = f"美国国债{number}{'个月' if months else '年'}"
+        kind = "government_yield"
+    elif definition.dataset_id == FUNDING and point.instrument_id and point.tenor is None:
+        identifier = point.instrument_id
+        label = identifier.removeprefix("RATE_US_")
+        name = "Secured Overnight Financing Rate" if label == "SOFR" else label
+        kind = "reference_rate"
+    else:
+        raise ValueError(f"Invalid source dimensions for {definition.dataset_id}")
+    return InstrumentConfig(
+        instrument_id=identifier,
+        display_name_zh=label,
+        display_name_en=name,
+        asset_class="rate",
+        instrument_type=kind,
+        country="US",
+        currency="USD",
+        unit=definition.fields[definition.measure].unit,
+        availability_status="verified",
     )
-    _validate_references(registry)
+
+
+def load_references(config_root: Path) -> SourceReferences:
+    """Compile the selected mappings into the existing immutable snapshot format."""
+    instruments: dict[str, InstrumentConfig] = {}
+    mappings: list[ProviderSymbolConfig] = []
+    seen: set[tuple[str, str]] = set()
+    for definition, provider, source in iter_sources(config_root):
+        for code, point in source.coordinates(definition).items():
+            instrument = _rate_instrument(definition, point)
+            identifier = instrument.instrument_id
+            if (identifier, provider) in seen:
+                raise ValueError(
+                    f"Duplicate source for {provider}/{identifier} (tenor={point.tenor})"
+                )
+            seen.add((identifier, provider))
+            if instruments.setdefault(identifier, instrument) != instrument:
+                raise ValueError(f"Conflicting dimensions for {identifier}")
+            transform: dict[str, Any] = {
+                "dataset_id": definition.dataset_id,
+                "version": definition.version,
+                "fields": source.fields,
+                "units": source.units,
+            }
+            if (provider == "ny_fed") != (point.rate_type is not None):
+                raise ValueError("Only NY Fed series require a rate_type selector")
+            if point.rate_type:
+                transform["rate_type"] = point.rate_type
+            if point.tenor:
+                transform["tenor"] = point.tenor
+            if source.table:
+                transform["value_field"] = source.table.value_field
+            mappings.append(
+                ProviderSymbolConfig(
+                    instrument_id=identifier,
+                    provider_id=provider,
+                    dataset=source.resource,
+                    provider_symbol=code,
+                    priority=source.priority,
+                    transform_json=transform,
+                )
+            )
+    registry = SourceReferences(
+        providers=read_document(config_root / "providers.yaml")["providers"],
+        instruments=list(instruments.values()),
+        mappings=mappings,
+    )
+    validate_references(registry)
     registry.validate_curve_coordinates()
     return registry
 
 
-def _load_yaml(path: Path) -> dict[str, Any]:
-    with path.open("r", encoding="utf-8") as handle:
-        document = yaml.safe_load(handle)
-    if not isinstance(document, dict):
-        raise ValueError(f"{path} must contain a YAML mapping")
-    return cast(dict[str, Any], document)
-
-
-def _validate_references(registry: SourceReferences) -> None:
+def validate_references(registry: SourceReferences) -> None:
     provider_ids = {provider.provider_id for provider in registry.providers}
     instrument_ids = {instrument.instrument_id for instrument in registry.instruments}
     if len(provider_ids) != len(registry.providers):

@@ -59,8 +59,9 @@ def _tables(
                 "",
                 f"The primary key is {key}.",
                 "",
-                "| Instrument | Provider | Provider code | Priority |",
-                "|---|---|---|---|",
+                "| Instrument | Provider | Resource | Series code | `observation_date` source "
+                f"| `{dataset.measure}` source | Input unit | Priority |",
+                "|---|---|---|---|---|---|---|---|",
             ]
         )
         for mapping in sources.mappings:
@@ -70,9 +71,15 @@ def _tables(
                 and target.get("dataset_id") == dataset.dataset_id
                 and target.get("version") == dataset.version
             ):
+                fields = target["fields"]
+                if "value_field" in target:
+                    code, column = "—", mapping.provider_symbol
+                else:
+                    code, column = f"`{mapping.provider_symbol}`", fields[dataset.measure]
                 details.append(
                     f"| `{mapping.instrument_id}` | `{mapping.provider_id}` | "
-                    f"`{mapping.provider_symbol}` | {mapping.priority} |"
+                    f"`{mapping.dataset}` | {code} | `{fields['observation_date']}` | "
+                    f"`{column}` | {target['units'][dataset.measure]} | {mapping.priority} |"
                 )
         details.extend(
             [

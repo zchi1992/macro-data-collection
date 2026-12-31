@@ -3,12 +3,12 @@ from __future__ import annotations
 import csv
 import io
 from datetime import date, datetime
-from decimal import Decimal
 
 import pyarrow.parquet as pq
 
 from asset_data.domain import SeriesObservation, VintageSource
 from asset_data.metadata.references import SourceReferences
+from asset_data.process.parsers.rates import RateFields
 from asset_data.providers.files import ImportMapping, RawDatasetBatch
 
 PARSER_VERSION = "wind-file-v1"
@@ -49,11 +49,19 @@ def parse_file(
         symbol = fields[code]
         instrument = registry.instrument(mapping.symbols[symbol])
         expected = registry.mapping_for(instrument.instrument_id, "wind")
+        columns = RateFields.resolve(
+            expected, date=mapping.columns["observation_date"], value=mapping.columns["value"]
+        )
+        if (
+            columns.date != mapping.columns["observation_date"]
+            or columns.value != mapping.columns["value"]
+        ):
+            raise ValueError("Wind export columns differ from the admitted source mapping")
         if (
             symbol != expected.provider_symbol
             or expected.transform_json.get("dataset_id") != mapping.dataset_id
             or expected.transform_json.get("version") != mapping.contract_version
-            or fields["unit"] != instrument.unit
+            or fields["unit"] != columns.unit
             or mapping.frequency != instrument.frequency
         ):
             raise ValueError(
@@ -76,8 +84,8 @@ def parse_file(
                 provider_id="wind",
                 provider_symbol=symbol,
                 observation_date=period,
-                value=Decimal(str(fields["value"])),
-                unit=fields["unit"],
+                value=columns.parse(fields["value"]),
+                unit=instrument.unit or "percent",
                 frequency=mapping.frequency,
                 release_at=release_at,
                 available_at=ingested_at,

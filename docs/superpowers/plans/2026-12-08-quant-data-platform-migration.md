@@ -24,10 +24,10 @@ views below are historical rehearsal evidence.
 
 **Next step.** Fix the archive inventory in Task 6 before relying on any
 migration result. The current exporter can report success while omitting
-eight tables. Then implement the source mappings in Tasks 1 and 4, reconcile
-the two datasets and compare ongoing collection for the remaining feeds.
-This revision updates the design only. It leaves the collector, schedule,
-source priorities, schema versions and deployment unchanged.
+eight tables. The active feeds now use [dataset mappings](../../../config/mappings/rates.yaml).
+Compare the additional FRED pairs and 20Y proposal separately in Tasks 4 and 5
+before expanding the schedule. Reconcile the two datasets and compare ongoing
+collection for the remaining feeds.
 
 Use a fresh private staging prefix. Keep the previous prefix, reader, SQL
 backup and corresponding raw files available for rollback. Never use the
@@ -66,7 +66,10 @@ those two datasets.
 
 ## Progress
 
-
+- [x] (2026-12-31) Task 1 mapping work. Replaced `config/instruments.yaml` with grouped
+  rates mappings. Pinned source columns, input units, rate selectors and priorities
+  for replay. Generated field origins from these mappings and isolated
+  the old SQL collector's seed from current feed admission.
 - [x] (2026-12-31) Published both rates definitions as v2 in fixtures. Verified
   the two original v1 fixture releases remain readable by release ID.
 - [x] (2026-12-31) Compared the supplied `98f70b9` collector snapshot and
@@ -74,8 +77,7 @@ those two datasets.
   on a disposable database. Recorded the mapping design and acceptance checks.
 - [ ] Task 6 steps 1–4. Detect schema differences, archive the complete source
   and prove restoration using both legacy schema versions.
-- [ ] Tasks 1, 4 and 5. Replace runtime instrument configuration with source
-  mappings and domain references. Reconcile the missing FRED pairs and test
+- [ ] Tasks 4 and 5. Reconcile the missing FRED pairs and test
   20Y and source priority changes separately.
 - [ ] Task 6 steps 5–8. Verify the owner's history, compare continuing feeds,
   rehearse rollback and obtain separate approval for each switch.
@@ -210,6 +212,11 @@ Retain raw batches and all objects referenced by published releases. Market and 
 
 ## Outcomes & Retrospective
 
+The installed wheel loaded all seven active mappings independently of the
+legacy SQL seed. It replayed the saved 10Y and SOFR captures (4.25% and 3.68%),
+read both v1 releases by ID and published both v2 fixtures. The legacy loader
+retains 58 instruments and 16 mappings for the original SQL collector. During
+migration the restored database supplies the actual rows and priorities.
 
 The nine-table rehearsals below establish recovery only for their fixtures.
 The `0006` reproduction invalidates any claim of complete archive coverage on
@@ -376,9 +383,10 @@ change. Earlier passing fixtures remain useful without closing live checks.
 ### Task 1: Classify and admit datasets using source samples
 
 
-1. Extend `tests/unit/test_architecture.py` and `tests/unit/test_dataset_contracts.py`.
+1. Use `tests/unit/test_mappings.py`, `tests/unit/test_architecture.py` and
+   `tests/unit/test_dataset_contracts.py`.
    Require collection for both datasets to resolve source fields without
-   `config/instruments.yaml`. Show the failure with the current reference loader.
+   `config/instruments.yaml`. Exercise the SQL loader separately.
    Reject duplicate ID/version pairs, missing required fields, unsupported units, unresolved
    versions, unknown regions and ambiguous source codes or tenor mappings.
 2. Extend `src/asset_data/metadata/references.py` to read grouped
@@ -397,15 +405,20 @@ change. Earlier passing fixtures remain useful without closing live checks.
    global instrument file. Preserve the SQL import path and old reference
    snapshots until their consumers move. Store equity universes and bond terms
    as domain data. Retain the v1 `instrument_id` and primary keys.
-5. Run `uv run pytest tests/unit/test_architecture.py tests/unit/test_dataset_contracts.py tests/unit/test_registry.py`.
+5. Run `uv run pytest tests/unit/test_mappings.py tests/unit/test_architecture.py tests/unit/test_dataset_contracts.py tests/unit/test_registry.py`.
    Regenerate the dictionary, check the source of each public field and read
    an earlier v1 release. Commit the mapping loader and its tests together.
 
 #### Source mappings
 
 
-This proposed `config/mappings/rates.yaml` excerpt uses the legacy priorities
-and six tenors for comparison. The current schedule covers five Treasury tenors
+The [active configuration](../../../config/mappings/rates.yaml) uses Treasury
+tables and two SOFR series. The New York Fed request selects event code `525`,
+then `rate_type` selects SOFR from the returned rows. The current priorities
+are 1 for Treasury and the New York Fed and 20 for FRED.
+
+The following **comparison only** excerpt uses the legacy priorities
+and six tenors. The current schedule covers five Treasury tenors
 and no FRED curve job. `fields` maps output names to input fields. `units`
 describes the inputs. The dataset definition supplies the target units.
 
@@ -684,6 +697,9 @@ remain available for other assets. Live operation and cutover require owner acce
 
 ## Revision note
 
+On 2026-12-31 the grouped mapping loader replaced the active instrument file.
+The PostgreSQL seed remains in the legacy registry package. The schedule,
+standard schemas, source order and production deployment are unchanged.
 
 Updated Task 2 to separate the four object store operations from retry and publication policies. Both the in-memory backend and the local S3 emulator passed the same conditional write tests.
 

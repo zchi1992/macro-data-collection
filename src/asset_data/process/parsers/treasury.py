@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from xml.etree import ElementTree
 
 from asset_data.domain import RawResponse, SeriesObservation, SeriesObservationBatch, VintageSource
 from asset_data.metadata.references import InstrumentConfig, ProviderSymbolConfig
+from asset_data.process.parsers.rates import RateFields
 from asset_data.providers.base import ProviderSchemaError
 
 PARSER_VERSION = "treasury-atom-v1"
@@ -53,12 +54,15 @@ def _parse_document(
     except ElementTree.ParseError:
         raise ProviderSchemaError("Invalid Treasury XML") from None
     records: list[SeriesObservation] = []
+    columns = RateFields.resolve(mapping, date="NEW_DATE", value=mapping.provider_symbol)
     for properties in root.findall(".//{*}properties"):
         fields = {child.tag.rsplit("}", 1)[-1]: child.text for child in properties}
-        date_raw = fields.get("NEW_DATE") or fields.get("Date")
-        value_raw = fields.get(mapping.provider_symbol)
+        date_raw = fields.get(columns.date)
+        if not date_raw and columns.date == "NEW_DATE":
+            date_raw = fields.get("Date")
+        value_raw = fields.get(columns.value)
         if not date_raw:
-            continue
+            raise ProviderSchemaError("Missing mapped Treasury observation date")
         try:
             observation_date = datetime.fromisoformat(date_raw.replace("Z", "+00:00")).date()
             if not start <= observation_date <= end:
@@ -66,7 +70,7 @@ def _parse_document(
             if value_raw in (None, ""):
                 missing.append(observation_date)
                 continue
-            value = Decimal(value_raw)
+            value = columns.parse(value_raw)
         except (ValueError, InvalidOperation):
             raise ProviderSchemaError("Invalid Treasury row") from None
         records.append(

@@ -43,7 +43,7 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
             registry.get_dataset(name, version)
 
 
-@pytest.mark.parametrize("bad", ["typo", "duplicate", "key"])
+@pytest.mark.parametrize("bad", ["typo", "duplicate", "key", "category", "region"])
 def test_invalid_definitions_are_rejected(tmp_path, bad):
     copytree("config", tmp_path / "config")
     root = tmp_path / "config"
@@ -54,7 +54,12 @@ def test_invalid_definitions_are_rejected(tmp_path, bad):
     if bad == "key":
         doc["us"][FUNDING]["primary_key"] = ["release_at"]
     if bad == "duplicate":
-        path = path.with_name("duplicate.yaml")
+        path = path.parent / "nested" / path.name
+        path.parent.mkdir()
+    if bad == "category":
+        path = path.rename(path.with_name("typo.yaml"))
+    if bad == "region":
+        doc["typo"] = doc.pop("us")
     path.write_text(yaml.safe_dump(doc))
     with pytest.raises(ValueError):
         DatasetRegistry(root).get_dataset(FUNDING, 2)
@@ -67,12 +72,10 @@ def test_independent_physical_datasets_and_pinned_versions(tmp_path):
     doc = yaml.safe_load(path.read_text())
     doc["us"][FUNDING]["version"] = 3
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
-    ref = root / "instruments.yaml"
-    ref.write_text(
-        ref.read_text().replace(
-            f"dataset_id: {FUNDING}, version: 2", f"dataset_id: {FUNDING}, version: 3"
-        )
-    )
+    ref = root / "mappings/rates.yaml"
+    mappings = yaml.safe_load(ref.read_text())
+    mappings[FUNDING]["version"] = 3
+    ref.write_text(yaml.safe_dump(mappings))
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(config_root=root), fixture=True)
     ids = {}
@@ -130,7 +133,7 @@ def test_duplicate_tenor_cannot_collapse_distinct_treasury_instruments(tmp_path)
     key = pin_references(store, sources)
     with pytest.raises(ValueError, match="tenor"):
         read_references(store, key)
-    path = root / "instruments.yaml"
+    path = root / "mappings/rates.yaml"
     path.write_text(path.read_text().replace("tenor: 2Y", "tenor: 10Y"))
     with pytest.raises(ValueError, match="tenor"):
         load_references(root)
@@ -206,6 +209,7 @@ def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path):
     from decimal import Decimal
 
     from asset_data.metadata.manifests import DatasetRelease
+    from asset_data.release.references import pin_references
     from asset_data.storage.parquet import write_partitions
 
     root = tmp_path / "config"
@@ -217,14 +221,19 @@ def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path):
     for name in ("provider", "provider_code", "unit", "curve_id"):
         curve["fields"][name] = {"type": "string"}
     path.write_text(yaml.safe_dump(definitions))
-    mapping = root / "instruments.yaml"
-    mapping.write_text(
-        mapping.read_text().replace(
-            f"dataset_id: {CURVE}, version: 2",
-            f"dataset_id: {CURVE}, version: 1, curve_id: US_TREASURY_PAR",
-        )
-    )
+    mapping = root / "mappings/rates.yaml"
+    sources = yaml.safe_load(mapping.read_text())
+    sources[CURVE]["version"] = 1
+    mapping.write_text(yaml.safe_dump(sources))
     legacy = CollectionRunner(MemoryObjectStore(), Settings(config_root=root), fixture=True)
+    for feed in legacy.registry.mappings:
+        if feed.transform_json["dataset_id"] == CURVE:
+            feed.transform_json = {
+                "dataset_id": CURVE,
+                "version": 1,
+                "curve_id": "US_TREASURY_PAR",
+                "tenor": feed.transform_json["tenor"],
+            }
     feeds = [ApiInput("us_treasury", "RATE_US_TSY_10Y")]
     row = dict(
         instrument_id="RATE_US_TSY_10Y",
@@ -238,8 +247,16 @@ def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path):
         yield_pct=Decimal("4.25"),
         quality_flags=[],
     )
-    files = write_partitions(legacy.store, legacy.datasets.get_dataset(CURVE, 1), [row])
-    release = DatasetRelease(dataset_id=CURVE, release_id="old", contract_version=1, files=files)
+    files = write_partitions(
+        legacy.store, legacy.datasets.get_dataset(CURVE, 1), [row], registry=legacy.registry
+    )
+    release = DatasetRelease(
+        dataset_id=CURVE,
+        release_id="old",
+        contract_version=1,
+        files=files,
+        registry_key=pin_references(legacy.store, legacy.registry),
+    )
     legacy.catalog.publish(CURVE, release)
     pinned = QuantDataClient(legacy.store, release_id=release.release_id)
     frame = pinned.get_dataset(CURVE, version=1)

@@ -31,7 +31,7 @@ def resolve_source(
         instrument = registry.instrument(str(row.get("instrument_id")))
         mapping = registry.mapping_for(instrument.instrument_id, str(row.get("provider")))
     except KeyError as error:
-        raise ValueError(f"Unregistered instrument or source: {error}") from error
+        raise ValueError(f"Instrument or source is not admitted: {error}") from error
     if (
         mapping.provider_symbol != row.get("provider_code")
         or mapping.transform_json.get("dataset_id") != contract.dataset_id

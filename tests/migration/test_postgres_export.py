@@ -174,6 +174,8 @@ def test_pinned_registry_adds_admission_without_changing_legacy_priority(
     assert mapping.priority == 9
     assert mapping.transform_json["version"] == 2
     assert mapping.transform_json["dataset_id"] == "us_overnight_rates"
+    assert mapping.transform_json["fields"] == {"observation_date": "date", "rate_pct": "value"}
+    assert mapping.transform_json["units"] == {"rate_pct": "percent"}
 
 
 @pytest.mark.parametrize("legacy_snapshot", ["sp500_snapshot"], indirect=True)

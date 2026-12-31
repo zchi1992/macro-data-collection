@@ -10,6 +10,12 @@ before validation. Public columns, keys and units appear in the
 date and tenor. SOFR uses observation date and instrument ID. Storage also
 distinguishes providers, official vintages and capture times.
 
+The [source mappings](../config/mappings/rates.yaml) specify how to read each
+feed. The release pins its resolved mappings, including input columns, input
+units and source priorities. Changes to these rules affect new captures.
+Replay uses the archived rules. Earlier captures that predate explicit field
+mappings retain the parser's original column names and percent units.
+
 The definition's positive integer `version` selects a schema with the dataset ID.
 The writer stores files under `standard/<dataset_id>/schema=v<version>/`.
 A manifest stores the resolved definition in `contract_snapshot` and records its

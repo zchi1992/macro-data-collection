@@ -6,8 +6,8 @@ from threading import Barrier
 
 import pytest
 
+from asset_data.metadata.references import load_references
 from asset_data.metadata.registry import DatasetRegistry
-from asset_data.registry.loader import load_registry
 from asset_data.storage.catalog import DatasetRelease, ReleaseCatalog, SourceOutcome
 from asset_data.storage.object_store import DigestMismatch, MemoryObjectStore, WriteConflict
 from asset_data.storage.parquet import write_partitions
@@ -179,7 +179,7 @@ def test_successor_cannot_drop_a_partition_or_overwrite_a_version(change_quality
 
 def test_publication_validates_custom_registry_snapshot():
     contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
-    registry = load_registry(Path("config"))
+    registry = load_references(Path("config"))
     registry.mapping_for("RATE_US_SOFR", "ny_fed").provider_symbol = "CUSTOM-USD"
     store = MemoryObjectStore()
     catalog = ReleaseCatalog(store)

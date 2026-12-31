@@ -4,6 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import yaml
 
 from asset_data.ingestion.file_import import ImportMapping, import_file
 from asset_data.ingestion.runtime import ApiInput, CollectionRunner, FileInput, IngestionFailed
@@ -22,12 +23,16 @@ def synthetic_wind_mapping(tmp_path, monkeypatch):
 
     root = tmp_path / "config"
     copytree("config", root)
-    with (root / "instruments.yaml").open("a") as config:
-        config.write(
-            "\n  - {instrument_id: RATE_US_SOFR, provider_id: wind, provider_symbol: SOFR.TEST, "
-            "dataset: manual_export, priority: 999, transform_json: "
-            "{dataset_id: us_overnight_rates, version: 2}}\n"
-        )
+    path = root / "mappings/rates.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["us_overnight_rates"]["sources"]["wind"] = {
+        "resource": "manual_export",
+        "priority": 999,
+        "fields": {"observation_date": "Date", "rate_pct": "Value"},
+        "units": {"rate_pct": "percent"},
+        "series": {"SOFR.TEST": {"instrument_id": "RATE_US_SOFR"}},
+    }
+    path.write_text(yaml.safe_dump(data))
     monkeypatch.setenv("ASSET_DATA_CONFIG_ROOT", str(root))
 
 
@@ -350,3 +355,13 @@ def test_repeat_between_late_writer_read_and_publish_forces_rebase(tmp_path, mon
         (r["ingested_at"], r["rate_pct"]) for f in final.files for r in read_records(store, f)
     )
     assert [v for _, v in rows] == [Decimal("1.20"), Decimal("1.10"), Decimal("1.20")]
+
+
+def test_file_column_must_match_the_admitted_source(tmp_path: Path) -> None:
+    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    path = tmp_path / "mismatch.csv"
+    path.write_text("Symbol,Date,Other,Unit\nSOFR.TEST,2026-07-01,1.2,percent\n")
+    mapping = wind_mapping()
+    mapping.columns["value"] = "Other"
+    with pytest.raises(IngestionFailed):
+        runner.ingest("us_overnight_rates", [FileInput(path, mapping)], DAY, DAY, "mismatch", NOW)

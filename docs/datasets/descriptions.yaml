@@ -8,10 +8,10 @@ datasets:
   us_overnight_rates: Track the Secured Overnight Financing Rate (SOFR) by effective date. The New York Fed normally publishes it around 08:00 Eastern time on the next business day.
 
 fields:
-  tenor: Time to maturity in months (M) or years (Y).
+  tenor: Time to maturity in months (M) or years (Y), assigned by the source mapping.
   yield_pct: Treasury par yield. A value of 4.25 means 4.25%.
   rate_pct: Annualized overnight rate. A value of 3.68 means 3.68%.
-  instrument_id: Stable identifier for the underlying series.
+  instrument_id: Stable identifier from the mapped series or Treasury tenor.
   observation_date: Date of the observation or start of the observed interval.
   observation_time: UTC time of the observation or interval start when supplied.
   release_at: Actual publication timestamp supplied by the provider in UTC.

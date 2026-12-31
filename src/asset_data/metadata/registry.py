@@ -10,6 +10,8 @@ from asset_data.metadata.models import DatasetDefinition, default_config_root
 
 CURVE = "us_treasury_par_yield_curve"
 FUNDING = "us_overnight_rates"
+_CATEGORIES = {"stocks", "indices", "commodities", "options", "rates", "fx", "economy"}
+_REGIONS = {"cn", "us", "apac", "europe", "em", "global"}
 
 
 class DatasetRegistry:
@@ -17,9 +19,13 @@ class DatasetRegistry:
         self.root = (config_root or default_config_root()).resolve()
         self._definitions: dict[tuple[str, int], DatasetDefinition] = {}
         self._groups: dict[tuple[str, int], tuple[str, str]] = {}
-        shared = _document(self.root / "fields.yaml")
+        shared = read_document(self.root / "fields.yaml")
         for path in sorted((self.root / "datasets").rglob("*.yaml")):
-            for region, entries in _document(path).items():
+            if path.stem not in _CATEGORIES:
+                raise ValueError(f"Unknown dataset category in {path}")
+            for region, entries in read_document(path).items():
+                if region not in _REGIONS:
+                    raise ValueError(f"Unknown dataset region {region} in {path}")
                 for dataset_id, spec in _mapping(entries, path).items():
                     definition = _definition(dataset_id, spec, shared, self.root, path)
                     key = dataset_id, definition.version
@@ -65,7 +71,7 @@ def _mapping(value: Any, path: Path) -> dict[str, Any]:
     return data
 
 
-def _document(path: Path) -> dict[str, Any]:
+def read_document(path: Path) -> dict[str, Any]:
     with path.open(encoding="utf-8") as stream:
         return _mapping(yaml.load(stream, Loader=_UniqueLoader), path)
 

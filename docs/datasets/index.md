@@ -17,20 +17,20 @@ Compare nominal US Treasury par yields across maturities. Missing tenors have no
 
 The primary key is `observation_date`, `tenor`.
 
-| Instrument | Provider | Provider code | Priority |
-|---|---|---|---|
-| `RATE_US_TSY_3M` | `us_treasury` | `BC_3MONTH` | 1 |
-| `RATE_US_TSY_2Y` | `us_treasury` | `BC_2YEAR` | 1 |
-| `RATE_US_TSY_5Y` | `us_treasury` | `BC_5YEAR` | 1 |
-| `RATE_US_TSY_10Y` | `us_treasury` | `BC_10YEAR` | 1 |
-| `RATE_US_TSY_30Y` | `us_treasury` | `BC_30YEAR` | 1 |
+| Instrument | Provider | Resource | Series code | `observation_date` source | `yield_pct` source | Input unit | Priority |
+|---|---|---|---|---|---|---|---|
+| `RATE_US_TSY_3M` | `us_treasury` | `daily_treasury_yield_curve` | — | `NEW_DATE` | `BC_3MONTH` | percent | 1 |
+| `RATE_US_TSY_2Y` | `us_treasury` | `daily_treasury_yield_curve` | — | `NEW_DATE` | `BC_2YEAR` | percent | 1 |
+| `RATE_US_TSY_5Y` | `us_treasury` | `daily_treasury_yield_curve` | — | `NEW_DATE` | `BC_5YEAR` | percent | 1 |
+| `RATE_US_TSY_10Y` | `us_treasury` | `daily_treasury_yield_curve` | — | `NEW_DATE` | `BC_10YEAR` | percent | 1 |
+| `RATE_US_TSY_30Y` | `us_treasury` | `daily_treasury_yield_curve` | — | `NEW_DATE` | `BC_30YEAR` | percent | 1 |
 
 | Output field | Type | Unit | Nullable | Description |
 |---|---|---|---|---|
-| `instrument_id` | string | — | No | Stable identifier for the underlying series. |
+| `instrument_id` | string | — | No | Stable identifier from the mapped series or Treasury tenor. |
 | `observation_date` | date | — | No | Date of the observation or start of the observed interval. |
 | `observation_time` | time | — | Yes | UTC time of the observation or interval start when supplied. |
-| `tenor` | string | — | No | Time to maturity in months (M) or years (Y). |
+| `tenor` | string | — | No | Time to maturity in months (M) or years (Y), assigned by the source mapping. |
 | `yield_pct` | decimal | percent | No | Treasury par yield. A value of 4.25 means 4.25%. |
 | `release_at` | timestamp | — | Yes | Actual publication timestamp supplied by the provider in UTC. |
 | `ingested_at` | timestamp | — | No | Original UTC capture time. |
@@ -42,14 +42,14 @@ Track the Secured Overnight Financing Rate (SOFR) by effective date. The New Yor
 
 The primary key is `observation_date`, `instrument_id`.
 
-| Instrument | Provider | Provider code | Priority |
-|---|---|---|---|
-| `RATE_US_SOFR` | `ny_fed` | `525` | 1 |
-| `RATE_US_SOFR` | `fred` | `SOFR` | 20 |
+| Instrument | Provider | Resource | Series code | `observation_date` source | `rate_pct` source | Input unit | Priority |
+|---|---|---|---|---|---|---|---|
+| `RATE_US_SOFR` | `ny_fed` | `reference_rates` | `525` | `effectiveDate` | `percentRate` | percent | 1 |
+| `RATE_US_SOFR` | `fred` | `series_observations` | `SOFR` | `date` | `value` | percent | 20 |
 
 | Output field | Type | Unit | Nullable | Description |
 |---|---|---|---|---|
-| `instrument_id` | string | — | No | Stable identifier for the underlying series. |
+| `instrument_id` | string | — | No | Stable identifier from the mapped series or Treasury tenor. |
 | `observation_date` | date | — | No | Date of the observation or start of the observed interval. |
 | `observation_time` | time | — | Yes | UTC time of the observation or interval start when supplied. |
 | `rate_pct` | decimal | percent | No | Annualized overnight rate. A value of 3.68 means 3.68%. |

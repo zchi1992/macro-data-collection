@@ -1,0 +1,34 @@
+us_treasury_par_yield_curve:
+  version: 2
+  sources:
+    us_treasury:
+      resource: daily_treasury_yield_curve
+      priority: 1
+      fields: {observation_date: NEW_DATE}
+      units: {yield_pct: percent}
+      table:
+        value_field: yield_pct
+        columns:
+          BC_3MONTH: {tenor: 3M}
+          BC_2YEAR: {tenor: 2Y}
+          BC_5YEAR: {tenor: 5Y}
+          BC_10YEAR: {tenor: 10Y}
+          BC_30YEAR: {tenor: 30Y}
+
+us_overnight_rates:
+  version: 2
+  sources:
+    ny_fed:
+      resource: reference_rates
+      priority: 1
+      fields: {observation_date: effectiveDate, rate_pct: percentRate}
+      units: {rate_pct: percent}
+      series:
+        "525": {instrument_id: RATE_US_SOFR, rate_type: SOFR}
+    fred:
+      resource: series_observations
+      priority: 20
+      fields: {observation_date: date, rate_pct: value}
+      units: {rate_pct: percent}
+      series:
+        SOFR: {instrument_id: RATE_US_SOFR}
