@@ -170,9 +170,10 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 On 2026-12-31 the owner chose dataset-centric source mappings. Use `series`
 for API codes and `table` for tabular inputs. Apply field mapping and unit
-conversion in `process/`. Reserve `derive/` for new measures from pinned
-releases. The first edition requires no derived dataset. Preserve the public
-v1 identifiers and all historical mappings when retiring `instruments.yaml`.
+conversion in `process/`. Keep derived measures in `process/derive/`. Reconsider
+a separate module if an external scheduler needs to run derivations independently.
+The first edition requires no derived dataset. Preserve public v1 identifiers
+and historical mappings when retiring `instruments.yaml`.
 
 Treat the legacy schema and collection inventory as migration inputs regardless
 of publication scope. The archive must be recoverable before switching readers.
@@ -374,13 +375,14 @@ change. Earlier passing fixtures remain useful without closing live checks.
    Reject duplicate ID/version pairs, missing required fields, unsupported units, unresolved
    versions, unknown regions and ambiguous source codes or tenor mappings.
 2. Extend `src/asset_data/metadata/references.py` to read grouped
-   `config/mappings/rates.yaml` using the [mapping example](../../architecture.md#source-mappings).
+   `config/mappings/rates.yaml` using the [mapping example](#source-mappings).
    Resolve `dataset_id` and `version` through `DatasetRegistry.get_dataset`.
    Use `fields` for direct column mappings, `series` for provider codes and
    `table` for source tables. Preserve request parameters and source priorities.
    Resolve shared fields only where the definition references them.
 3. Validate the category and region keys in `metadata/registry.py` against the
-   [dictionary categories](../../architecture.md#dataset-definitions-and-discovery).
+   categories `stocks`, `indices`, `commodities`, `options`, `rates`, `fx` and
+   `economy` and the regions `cn`, `us`, `apac`, `europe`, `em` and `global`.
    Derive the dependency list and field origins for the dictionary from the
    mappings, domain references and processing rules. Keep descriptions outside
    the schema. Do not maintain a second list of dependencies.
@@ -391,6 +393,48 @@ change. Earlier passing fixtures remain useful without closing live checks.
 5. Run `uv run pytest tests/unit/test_architecture.py tests/unit/test_dataset_contracts.py tests/unit/test_registry.py`.
    Regenerate the dictionary, check the source of each public field and read
    an earlier v1 release. Commit the mapping loader and its tests together.
+
+#### Source mappings
+
+
+This proposed `config/mappings/rates.yaml` excerpt uses the legacy priorities
+and six tenors for comparison. The current schedule covers five Treasury tenors
+and no FRED curve job. `fields` maps output names to input fields. `units`
+describes the inputs. The dataset definition supplies the target units.
+
+    us_treasury_par_yield_curve:
+      version: 1
+      sources:
+        fred:
+          resource: series_observations
+          priority: 1
+          fields: {observation_date: date, yield_pct: value}
+          units: {yield_pct: percent}
+          series:
+            DGS3MO: {tenor: 3M}
+            DGS2:   {tenor: 2Y}
+            DGS5:   {tenor: 5Y}
+            DGS10:  {tenor: 10Y}
+            DGS20:  {tenor: 20Y}
+            DGS30:  {tenor: 30Y}
+        us_treasury:
+          resource: daily_treasury_yield_curve
+          priority: 20
+          fields: {observation_date: NEW_DATE}
+          units: {yield_pct: percent}
+          table:
+            value_field: yield_pct
+            columns:
+              BC_3MONTH: {tenor: 3M}
+              BC_2YEAR:  {tenor: 2Y}
+              BC_5YEAR:  {tenor: 5Y}
+              BC_10YEAR: {tenor: 10Y}
+              BC_20YEAR: {tenor: 20Y}
+              BC_30YEAR: {tenor: 30Y}
+
+For a 10Y point, read FRED's `value` for `DGS10` or Treasury's `BC_10YEAR`
+into `yield_pct`. Keep both provider histories. At the requested cutoff,
+select the eligible source with the lowest priority number.
 
 ### Task 2: Implement R2 raw storage, Parquet partitions, and release catalog
 
