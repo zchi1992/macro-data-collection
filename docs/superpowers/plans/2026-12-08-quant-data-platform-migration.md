@@ -67,6 +67,8 @@ those two datasets.
 ## Progress
 
 
+- [x] (2026-12-31) Published both rates definitions as v2 in fixtures. Verified
+  the two original v1 fixture releases remain readable by release ID.
 - [x] (2026-12-31) Compared the supplied `98f70b9` collector snapshot and
   two-table inventory with PR #12 at `eaaf81b`. Reproduced the archive omission
   on a disposable database. Recorded the mapping design and acceptance checks.
@@ -167,6 +169,11 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
+
+On 2026-12-31 the owner removed `curve_id`, `provider`, `provider_code` and
+`unit` from standard output. The dataset identifies the curve. Each measure
+declares its own unit. Keep provenance in Parquet file metadata and apply
+the pinned source priorities after filtering by historical availability.
 
 On 2026-12-31 the owner chose dataset-centric source mappings. Use `series`
 for API codes and `table` for tabular inputs. Apply field mapping and unit
@@ -403,7 +410,7 @@ and no FRED curve job. `fields` maps output names to input fields. `units`
 describes the inputs. The dataset definition supplies the target units.
 
     us_treasury_par_yield_curve:
-      version: 1
+      version: 2
       sources:
         fred:
           resource: series_observations
@@ -690,3 +697,7 @@ Revised on 2026-12-11 to replace the fixed five-schema inventory with a six-fami
 Previously revised on 2026-12-11 to combine the Superpowers task format with the owner's selected ExecPlan tracking rule. Each task identifies a failing test, the behavior that makes it pass, and a verification command. Current milestone status is recorded in Progress.
 
 Revised on 2026-12-29 to align the pre-cutover modules, domain views and migration eligibility with the owner's architecture. Package and directory renames remain in Task 7.
+
+
+Revised on 2026-12-31 for the v2 rates columns. Rebuild under a fresh prefix
+so existing v1 snapshots retain their original schemas and source history.

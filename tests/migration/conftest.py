@@ -58,9 +58,15 @@ def legacy_snapshot(postgres_admin, tmp_path_factory, request):
             command.upgrade(config, "head")
         repo = Repository(engine)
         repo.sync_registry(*registry_rows(load_registry(Path("config"))))
-        # Restored pre-migration databases have no v1 contract admission annotations.
+        # Most restored databases predate contract admission annotations.
         with repo.transaction() as connection:
             connection.execute(update(provider_symbols).values(transform_json={}))
+            if getattr(request, "param", "") == "rates_v1":
+                connection.execute(
+                    update(provider_symbols)
+                    .where(provider_symbols.c.instrument_id == "RATE_US_SOFR")
+                    .values(transform_json={"dataset_id": "us_overnight_rates", "version": 1})
+                )
             connection.execute(
                 update(instruments)
                 .where(instruments.c.instrument_id == "EQ_US_SP500")

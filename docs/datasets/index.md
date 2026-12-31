@@ -8,8 +8,8 @@
 
 | Dataset | Dataset ID | Version | Update frequency |
 |---|---|---|---|
-| [Treasury par yield curve](#treasury-par-yield-curve) | `us_treasury_par_yield_curve` | 1 | Daily on Treasury business days |
-| [Overnight funding rates](#overnight-funding-rates) | `us_overnight_rates` | 1 | Daily on New York Fed publication days |
+| [Treasury par yield curve](#treasury-par-yield-curve) | `us_treasury_par_yield_curve` | 2 | Daily on Treasury business days |
+| [Overnight funding rates](#overnight-funding-rates) | `us_overnight_rates` | 2 | Daily on New York Fed publication days |
 
 #### Treasury par yield curve
 
@@ -25,20 +25,16 @@ The primary key is `observation_date`, `tenor`.
 | `RATE_US_TSY_10Y` | `us_treasury` | `BC_10YEAR` | 1 |
 | `RATE_US_TSY_30Y` | `us_treasury` | `BC_30YEAR` | 1 |
 
-| Output field | Type | Nullable | Description |
-|---|---|---|---|
-| `instrument_id` | string | No | Stable identifier for the underlying series. |
-| `observation_date` | date | No | Date of the observation or start of the observed interval. |
-| `observation_time` | time | Yes | UTC time of the observation or interval start when supplied. |
-| `curve_id` | string | No | US_TREASURY_PAR identifies the nominal par yield curve. |
-| `tenor` | string | No | Time to maturity in months (M) or years (Y). |
-| `yield_pct` | decimal | No | Treasury par yield. A value of 4.25 means 4.25%. Unit is `percent`. |
-| `unit` | string | No | Unit of the reported measure. |
-| `provider` | string | No | Upstream data provider. |
-| `provider_code` | string | No | Identifier in the source response or mapping. |
-| `release_at` | timestamp | Yes | Actual publication timestamp supplied by the provider in UTC. |
-| `ingested_at` | timestamp | No | Original UTC capture time. |
-| `quality_flags` | list[string] | No | Distinct rule IDs for warnings on this row. Empty when no rules flagged it. |
+| Output field | Type | Unit | Nullable | Description |
+|---|---|---|---|---|
+| `instrument_id` | string | — | No | Stable identifier for the underlying series. |
+| `observation_date` | date | — | No | Date of the observation or start of the observed interval. |
+| `observation_time` | time | — | Yes | UTC time of the observation or interval start when supplied. |
+| `tenor` | string | — | No | Time to maturity in months (M) or years (Y). |
+| `yield_pct` | decimal | percent | No | Treasury par yield. A value of 4.25 means 4.25%. |
+| `release_at` | timestamp | — | Yes | Actual publication timestamp supplied by the provider in UTC. |
+| `ingested_at` | timestamp | — | No | Original UTC capture time. |
+| `quality_flags` | list[string] | — | No | Distinct rule IDs for warnings on this row. Empty when no rules flagged it. |
 
 #### Overnight funding rates
 
@@ -51,23 +47,22 @@ The primary key is `observation_date`, `instrument_id`.
 | `RATE_US_SOFR` | `ny_fed` | `525` | 1 |
 | `RATE_US_SOFR` | `fred` | `SOFR` | 20 |
 
-| Output field | Type | Nullable | Description |
-|---|---|---|---|
-| `instrument_id` | string | No | Stable identifier for the underlying series. |
-| `observation_date` | date | No | Date of the observation or start of the observed interval. |
-| `observation_time` | time | Yes | UTC time of the observation or interval start when supplied. |
-| `rate_pct` | decimal | No | Annualized overnight rate. A value of 3.68 means 3.68%. Unit is `percent`. |
-| `unit` | string | No | Unit of the reported measure. |
-| `provider` | string | No | Upstream data provider. |
-| `provider_code` | string | No | Identifier in the source response or mapping. |
-| `release_at` | timestamp | Yes | Actual publication timestamp supplied by the provider in UTC. |
-| `ingested_at` | timestamp | No | Original UTC capture time. |
-| `quality_flags` | list[string] | No | Distinct rule IDs for warnings on this row. Empty when no rules flagged it. |
+| Output field | Type | Unit | Nullable | Description |
+|---|---|---|---|---|
+| `instrument_id` | string | — | No | Stable identifier for the underlying series. |
+| `observation_date` | date | — | No | Date of the observation or start of the observed interval. |
+| `observation_time` | time | — | Yes | UTC time of the observation or interval start when supplied. |
+| `rate_pct` | decimal | percent | No | Annualized overnight rate. A value of 3.68 means 3.68%. |
+| `release_at` | timestamp | — | Yes | Actual publication timestamp supplied by the provider in UTC. |
+| `ingested_at` | timestamp | — | No | Original UTC capture time. |
+| `quality_flags` | list[string] | — | No | Distinct rule IDs for warnings on this row. Empty when no rules flagged it. |
 
 ## Query parameters
 
 Use `client.get_dataset(dataset_id, ...)` to read a pandas DataFrame.
-The client selects the eligible source with the lowest priority number.
+For each primary key, the client selects the eligible source with the lowest
+priority number. The source tables above describe the mappings. Each measure
+has its own unit in the field table.
 Both datasets follow business calendars. Holidays can leave gaps.
 
 | Parameter | Type | Required | Description |
@@ -92,8 +87,8 @@ from quant_data_client import QuantDataClient
 settings = Settings()
 client = QuantDataClient.from_settings(settings)
 window = dict(start=date(2026, 7, 1), end=date(2026, 7, 31))
-curve = client.get_dataset("us_treasury_par_yield_curve", version=1, **window)
-funding = client.get_dataset("us_overnight_rates", version=1, **window)
+curve = client.get_dataset("us_treasury_par_yield_curve", version=2, **window)
+funding = client.get_dataset("us_overnight_rates", version=2, **window)
 
 print(curve[["observation_date", "tenor", "yield_pct"]])
 print(funding[["observation_date", "instrument_id", "rate_pct"]])
@@ -101,7 +96,7 @@ print(funding[["observation_date", "instrument_id", "rate_pct"]])
 for frame in (curve, funding):
     name = frame.attrs["dataset_id"]
     pinned = QuantDataClient.from_settings(settings, release_id=frame.attrs["release_id"])
-    assert frame.equals(pinned.get_dataset(name, version=1, **window))
+    assert frame.equals(pinned.get_dataset(name, version=2, **window))
 ```
 
 Sample output from synthetic Treasury and New York Fed test data follows.

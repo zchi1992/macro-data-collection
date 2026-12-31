@@ -30,9 +30,10 @@ def test_pointer_with_missing_target_reports_catalog_corruption():
 def test_release_with_date_metadata_can_be_published_and_replayed():
     store = MemoryObjectStore()
     catalog = ReleaseCatalog(store)
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     day = date(2026, 1, 1)
     release = DatasetRelease(
+        contract_version=2,
         dataset_id="us_overnight_rates",
         release_id="jan",
         files=write_partitions(store, contract, [make_rate(day)]),
@@ -52,7 +53,6 @@ def make_rate(day):
         "provider_code": "525",
         "observation_date": day,
         "rate_pct": Decimal("3.68"),
-        "unit": "percent",
         "ingested_at": datetime(2026, 12, 1, tzinfo=UTC),
         "quality_flags": [],
     }
@@ -60,13 +60,16 @@ def make_rate(day):
 
 def test_failed_publish_preserves_previous_release(monkeypatch):
     store = MemoryObjectStore()
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     catalog = ReleaseCatalog(store)
     files = write_partitions(store, contract, [make_rate(date(2026, 1, 1))])
-    previous = DatasetRelease(dataset_id="us_overnight_rates", release_id="first", files=files)
+    previous = DatasetRelease(
+        contract_version=2, dataset_id="us_overnight_rates", release_id="first", files=files
+    )
     catalog.publish("us_overnight_rates", previous)
     files = files + write_partitions(store, contract, [make_rate(date(2026, 2, 1))])
     successor = DatasetRelease(
+        contract_version=2,
         dataset_id="us_overnight_rates",
         release_id="second",
         parent_release_id="first",
@@ -86,9 +89,11 @@ def test_failed_publish_preserves_previous_release(monkeypatch):
 def test_stale_writer_reloads_before_adding_its_partition(monkeypatch):
     store = MemoryObjectStore()
     catalog = ReleaseCatalog(store)
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     parts = [write_partitions(store, contract, [make_rate(date(2026, m, 1))])[0] for m in [1, 2, 3]]
-    first = DatasetRelease(dataset_id="us_overnight_rates", release_id="first", files=parts[:1])
+    first = DatasetRelease(
+        contract_version=2, dataset_id="us_overnight_rates", release_id="first", files=parts[:1]
+    )
     catalog.publish("us_overnight_rates", first)
     winner = first.model_copy(
         update={"release_id": "win", "parent_release_id": "first", "files": parts[:2]}
@@ -131,11 +136,13 @@ def test_stale_writer_reloads_before_adding_its_partition(monkeypatch):
 
 def test_invalid_file_bounds_cannot_enter_release():
     store = MemoryObjectStore()
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     catalog = ReleaseCatalog(store)
     files = write_partitions(store, contract, [make_rate(date(2026, 1, 1))])
     files[0] = files[0].model_copy(update={"max_date": date(2026, 1, 2)})
-    bad = DatasetRelease(dataset_id="us_overnight_rates", release_id="invalid", files=files)
+    bad = DatasetRelease(
+        contract_version=2, dataset_id="us_overnight_rates", release_id="invalid", files=files
+    )
     with pytest.raises(ValueError):
         catalog.publish("us_overnight_rates", bad)
     with pytest.raises(FileNotFoundError):
@@ -146,18 +153,24 @@ def test_invalid_file_bounds_cannot_enter_release():
 def test_successor_cannot_drop_a_partition_or_overwrite_a_version(change_quality):
     store = MemoryObjectStore()
     catalog = ReleaseCatalog(store)
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     jan, feb = [make_rate(date(2026, month, 1)) for month in (1, 2)]
     prior = write_partitions(store, contract, [jan, feb])
     catalog.publish(
         "us_overnight_rates",
-        DatasetRelease(dataset_id="us_overnight_rates", release_id="v1", files=prior),
+        DatasetRelease(
+            contract_version=2, dataset_id="us_overnight_rates", release_id="v1", files=prior
+        ),
     )
     replacement = prior[1:]
     if change_quality:
         replacement += write_partitions(store, contract, [jan | {"quality_flags": ["rate_range"]}])
     proposed = DatasetRelease(
-        dataset_id="us_overnight_rates", release_id="v2", parent_release_id="v1", files=replacement
+        contract_version=2,
+        dataset_id="us_overnight_rates",
+        release_id="v2",
+        parent_release_id="v1",
+        files=replacement,
     )
     with pytest.raises(ValueError, match="history"):
         catalog.publish("us_overnight_rates", proposed)
@@ -165,7 +178,7 @@ def test_successor_cannot_drop_a_partition_or_overwrite_a_version(change_quality
 
 
 def test_publication_validates_custom_registry_snapshot():
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     registry = load_registry(Path("config"))
     registry.mapping_for("RATE_US_SOFR", "ny_fed").provider_symbol = "CUSTOM-USD"
     store = MemoryObjectStore()
@@ -175,7 +188,11 @@ def test_publication_validates_custom_registry_snapshot():
     key = f"catalog/registry/{registry.version}.json"
     store.put_if_absent(key, registry.model_dump_json().encode())
     release = DatasetRelease(
-        dataset_id="us_overnight_rates", release_id="custom", registry_key=key, files=files
+        contract_version=2,
+        dataset_id="us_overnight_rates",
+        release_id="custom",
+        registry_key=key,
+        files=files,
     )
     catalog.publish("us_overnight_rates", release)
     assert catalog.resolve("us_overnight_rates").registry_key == key
@@ -186,9 +203,11 @@ def test_recovery_verifies_ancestor_and_rejects_stale_pointer_etag():
     catalog = ReleaseCatalog(store)
     dataset = "us_overnight_rates"
     files = write_partitions(
-        store, DatasetRegistry().get_dataset(dataset, 1), [make_rate(date(2026, 1, 1))]
+        store, DatasetRegistry().get_dataset(dataset, 2), [make_rate(date(2026, 1, 1))]
     )
-    known_good = DatasetRelease(dataset_id=dataset, release_id="good", files=files)
+    known_good = DatasetRelease(
+        contract_version=2, dataset_id=dataset, release_id="good", files=files
+    )
     catalog.publish(dataset, known_good)
     old_etag = store.get("catalog/us_overnight_rates/latest.json").etag
     next_release = known_good.model_copy(update={"release_id": "new", "parent_release_id": "good"})
@@ -208,13 +227,17 @@ def test_recovery_fails_if_old_file_content_changed():
     store = MemoryObjectStore()
     catalog = ReleaseCatalog(store)
     dataset = "us_overnight_rates"
-    contract = DatasetRegistry().get_dataset(dataset, 1)
+    contract = DatasetRegistry().get_dataset(dataset, 2)
     first = write_partitions(store, contract, [make_rate(date(2026, 1, 1))])
-    catalog.publish(dataset, DatasetRelease(dataset_id=dataset, release_id="old", files=first))
+    catalog.publish(
+        dataset,
+        DatasetRelease(contract_version=2, dataset_id=dataset, release_id="old", files=first),
+    )
     compact = contract.model_copy(
         update={"partition": contract.partition.model_copy(update={"layout": "unpartitioned"})}
     )
     latest = DatasetRelease(
+        contract_version=2,
         dataset_id=dataset,
         release_id="new",
         parent_release_id="old",
@@ -230,7 +253,7 @@ def test_recovery_fails_if_old_file_content_changed():
 @pytest.mark.parametrize("status", ["quarantined", "missing", "unavailable", "stale"])
 def test_direct_publication_rejects_unusable_records(status):
     store = MemoryObjectStore()
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     row = dict(make_rate(date(2026, 1, 1)), quality_status=status)
     with pytest.raises(ValueError, match="quality"):
         write_partitions(store, contract, [row])

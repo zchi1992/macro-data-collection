@@ -43,10 +43,14 @@ version number and quality status, including rejected records.
 
 Only `valid` and `warning` versions of the five Treasury tenors and SOFR enter standard Parquet. A dataset with no
 eligible versions has an archive and reconciliation results but no release or
-latest pointer. Each release pins its v1 contract and a registry retaining the
+latest pointer. Each release pins its v2 contract and a registry retaining the
 restored provider selection priorities. Matching admitted symbols receive
 contract annotations. Eligible rows without a compatible definition block
 reconciliation.
+
+Upgrade the reader before switching to v2. Rebuild and reconcile both datasets
+under a fresh prefix. Keep the v1 prefix for pinned reads and rollback. A v2
+writer cannot append to a v1 history.
 
 For every snapshot without an official vintage the exporter checks that the
 later of SQL `available_at` and `valid_from` falls on the UTC ingestion date.

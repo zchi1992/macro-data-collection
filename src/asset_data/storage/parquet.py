@@ -17,8 +17,12 @@ from asset_data.storage.object_store import DigestMismatch, ObjectStore, key_seg
 from asset_data.storage.writes import write_immutable
 from asset_data.validate.contracts import validate_record
 
+type Partition = tuple[tuple[str, str], ...]
 
-def _schema(contract: DatasetDefinition) -> pa.Schema:
+
+def _schema(
+    contract: DatasetDefinition, metadata: dict[bytes | str, bytes | str] | None = None
+) -> pa.Schema:
     types = {
         "string": pa.string(),
         "date": pa.date32(),
@@ -32,7 +36,8 @@ def _schema(contract: DatasetDefinition) -> pa.Schema:
         [
             pa.field(name, types[field.type], nullable=field.nullable)
             for name, field in contract.storage_fields.items()
-        ]
+        ],
+        metadata=metadata,
     )
 
 
@@ -67,15 +72,20 @@ def write_partitions(
 ) -> list[ParquetFile]:
     date_field = contract.partition.date_field
     layout = contract.partition.layout
-    groups: defaultdict[tuple[tuple[str, str], ...], list[dict[str, object]]] = defaultdict(list)
+    # Each file belongs to one mapping. Include it in the content digest so
+    # two sources with identical observations remain independently verifiable.
+    groups: defaultdict[tuple[Partition, str, str], list[dict[str, object]]] = defaultdict(list)
     for row in records:
         validate_record(contract, row, registry=registry)
         day = cast(date, row[date_field])
-        groups[tuple(_partition(layout, day).items())].append(dict(row))
-    schema = _schema(contract)
+        parts = tuple(_partition(layout, day).items())
+        groups[parts, str(row["provider"]), str(row["provider_code"])].append(dict(row))
     files: list[ParquetFile] = []
-    for parts, rows in sorted(groups.items()):
-        table = pa.Table.from_pylist(rows, schema=schema)
+    for (parts, provider, code), rows in sorted(groups.items()):
+        metadata: dict[bytes | str, bytes | str] | None = None
+        if "provider" not in contract.fields:
+            metadata = {"qdp.provider": provider, "qdp.provider_code": code}
+        table = pa.Table.from_pylist(rows, schema=_schema(contract, metadata))
         buffer = BytesIO()
         pq.write_table(table, buffer, compression="zstd")  # pyright: ignore[reportUnknownMemberType]
         body = buffer.getvalue()
@@ -114,6 +124,27 @@ def read_records(
     return table.to_pylist()
 
 
+def _source_rows(parquet: pq.ParquetFile) -> list[dict[str, Any]]:
+    """Attach file provenance for internal revision checks and source selection."""
+    schema = parquet.schema_arrow
+    metadata = schema.metadata or {}
+    rows = parquet.read().to_pylist()  # pyright: ignore[reportUnknownMemberType]
+    if "provider" in schema.names and "provider_code" in schema.names:
+        return rows  # v1 stored both values as columns.
+    try:
+        provider = metadata[b"qdp.provider"].decode()
+        code = metadata[b"qdp.provider_code"].decode()
+    except KeyError as error:
+        raise ValueError("Missing source mapping in Parquet metadata") from error
+    for row in rows:
+        row.update(provider=provider, provider_code=code)
+    return rows
+
+
+def read_source_records(store: ObjectStore, file: ParquetFile) -> list[dict[str, Any]]:
+    return _source_rows(_open_file(store, file))
+
+
 def verify_file(
     store: ObjectStore,
     contract: DatasetDefinition,
@@ -126,7 +157,7 @@ def verify_file(
         raise ValueError(f"Parquet schema differs from contract: {file.key}")
     if parquet.metadata.num_rows != file.row_count:
         raise ValueError(f"Incorrect row count: {file.key}")
-    rows = parquet.read().to_pylist()  # pyright: ignore[reportUnknownMemberType]
+    rows = _source_rows(parquet)
     for row in rows:
         validate_record(contract, row, registry=registry)
     days = [cast(date, row[contract.partition.date_field]) for row in rows]

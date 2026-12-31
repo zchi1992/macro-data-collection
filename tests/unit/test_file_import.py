@@ -10,7 +10,7 @@ from asset_data.ingestion.runtime import ApiInput, CollectionRunner, FileInput, 
 from asset_data.ingestion.sources import replay_source
 from asset_data.settings import Settings
 from asset_data.storage.object_store import MemoryObjectStore
-from asset_data.storage.parquet import read_records
+from asset_data.storage.parquet import read_records, read_source_records
 
 DAY = date(2026, 7, 1)
 NOW = datetime(2026, 7, 2, tzinfo=UTC)
@@ -26,7 +26,7 @@ def synthetic_wind_mapping(tmp_path, monkeypatch):
         config.write(
             "\n  - {instrument_id: RATE_US_SOFR, provider_id: wind, provider_symbol: SOFR.TEST, "
             "dataset: manual_export, priority: 999, transform_json: "
-            "{dataset_id: us_overnight_rates, version: 1}}\n"
+            "{dataset_id: us_overnight_rates, version: 2}}\n"
         )
     monkeypatch.setenv("ASSET_DATA_CONFIG_ROOT", str(root))
 
@@ -37,7 +37,7 @@ def wind_mapping() -> ImportMapping:
         admitted=True,
         version="synthetic-v1",
         dataset_id="us_overnight_rates",
-        contract_version=1,
+        contract_version=2,
         symbols={"SOFR.TEST": "RATE_US_SOFR"},
         columns={
             "provider_symbol": "Symbol",
@@ -110,7 +110,7 @@ def test_partial_import_records_failed_source(tmp_path: Path) -> None:
     assert release.outcomes["wind"].last_success_at == previous.outcomes["wind"].last_success_at
     assert release.outcomes["wind"].missing_ranges
     assert store.get(release.outcomes["wind"].raw_keys[0]).body == path.read_bytes()
-    rows = [row for file in release.files for row in read_records(store, file)]
+    rows = [row for file in release.files for row in read_source_records(store, file)]
     assert sorted((row["provider"], Decimal(str(row["rate_pct"]))) for row in rows) == [
         ("ny_fed", Decimal("3.68")),
         ("wind", Decimal("1.2")),

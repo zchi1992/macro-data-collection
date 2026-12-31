@@ -42,7 +42,7 @@ class ReleaseWindow:
 
     def _key(self, row: Row) -> tuple[Any, ...]:
         return (
-            *(row.get(field) for field in self.contract.business_key),
+            *(row.get(field) for field in self.contract.source_key),
             row.get("provider_vintage_date"),
         )
 

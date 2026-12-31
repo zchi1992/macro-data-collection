@@ -1,7 +1,9 @@
 ## Query parameters
 
 Use `client.get_dataset(dataset_id, ...)` to read a pandas DataFrame.
-The client selects the eligible source with the lowest priority number.
+For each primary key, the client selects the eligible source with the lowest
+priority number. The source tables above describe the mappings. Each measure
+has its own unit in the field table.
 Both datasets follow business calendars. Holidays can leave gaps.
 
 | Parameter | Type | Required | Description |
@@ -26,8 +28,8 @@ from quant_data_client import QuantDataClient
 settings = Settings()
 client = QuantDataClient.from_settings(settings)
 window = dict(start=date(2026, 7, 1), end=date(2026, 7, 31))
-curve = client.get_dataset("us_treasury_par_yield_curve", version=1, **window)
-funding = client.get_dataset("us_overnight_rates", version=1, **window)
+curve = client.get_dataset("us_treasury_par_yield_curve", version=2, **window)
+funding = client.get_dataset("us_overnight_rates", version=2, **window)
 
 print(curve[["observation_date", "tenor", "yield_pct"]])
 print(funding[["observation_date", "instrument_id", "rate_pct"]])
@@ -35,7 +37,7 @@ print(funding[["observation_date", "instrument_id", "rate_pct"]])
 for frame in (curve, funding):
     name = frame.attrs["dataset_id"]
     pinned = QuantDataClient.from_settings(settings, release_id=frame.attrs["release_id"])
-    assert frame.equals(pinned.get_dataset(name, version=1, **window))
+    assert frame.equals(pinned.get_dataset(name, version=2, **window))
 ```
 
 Sample output from synthetic Treasury and New York Fed test data follows.

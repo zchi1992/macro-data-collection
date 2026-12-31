@@ -23,7 +23,7 @@ store = S3ObjectStore.from_settings(Settings(), prefix="staging/rehearsal-01")
 release = ReleaseReader(store).resolve("us_overnight_rates")
 client = QuantDataClient(store, release_id=release.release_id)
 frame = client.get_dataset(
-    release.dataset_id, version=1, start=date(2026, 6, 1), end=date(2026, 6, 30),
+    release.dataset_id, version=2, start=date(2026, 6, 1), end=date(2026, 6, 30),
     vintage=date(2026, 7, 10),
 )
 print(release.dataset_id, release.release_id, frame)
@@ -34,7 +34,9 @@ to follow latest, or supply `release_id=` to repeat a particular release.
 Pin the Treasury curve independently. A vintage date asks what
 was knowable by the end of that UTC day within the pinned dataset. Official
 vintages carry their source date and availability time. Platform snapshots
-first become visible at ingestion. Reads use the release's source priorities and expose provider and quality columns. A missing value or empty
+first become visible at ingestion. For each key, the reader applies the release's source
+priorities to eligible observations. In v2, inspect each measure's unit with
+`describe_dataset` and use the dictionary for provider codes. A missing value or empty
 period stays missing. A pinned client's `get_freshness()` evaluates age at release
 creation. A client following latest evaluates age at query time.
 

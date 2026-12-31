@@ -77,16 +77,15 @@ def _tables(
         details.extend(
             [
                 "",
-                "| Output field | Type | Nullable | Description |",
-                "|---|---|---|---|",
+                "| Output field | Type | Unit | Nullable | Description |",
+                "|---|---|---|---|---|",
             ]
         )
         for name, field in dataset.fields.items():
             nullable = "Yes" if field.nullable else "No"
             description = notes["fields"][name]
-            if field.unit:
-                description += f" Unit is `{field.unit}`."
-            details.append(f"| `{name}` | {field.type} | {nullable} | {description} |")
+            unit = field.unit or "—"
+            details.append(f"| `{name}` | {field.type} | {unit} | {nullable} | {description} |")
     return index + details
 
 

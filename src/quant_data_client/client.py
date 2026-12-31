@@ -15,7 +15,7 @@ from asset_data.metadata.registry import DatasetRegistry
 from asset_data.release.catalog import ReleaseReader
 from asset_data.settings import Settings
 from asset_data.storage.object_store import ObjectStore, S3ObjectStore
-from asset_data.storage.parquet import read_records
+from asset_data.storage.parquet import read_source_records
 from quant_data_client.compat import LEGACY_COLUMNS
 
 type Row = dict[str, Any]
@@ -282,7 +282,7 @@ class QuantDataClient:
         for file in release.files:
             if (start and file.max_date < start) or (end and file.min_date > end):
                 continue
-            for row in read_records(self.store, file):
+            for row in read_source_records(self.store, file):
                 day = row[date_field]
                 if (
                     (ids is not None and row["instrument_id"] not in ids)
@@ -290,7 +290,7 @@ class QuantDataClient:
                     or (end and day > end)
                 ):
                     continue
-                key = tuple(row[name] for name in contract.business_key)
+                key = tuple(row[name] for name in contract.source_key)
                 groups[key].append(history_row(contract, row))
         cutoff = datetime.combine(vintage, time.max, tzinfo=UTC) if vintage else None
         eligible: list[Row] = []

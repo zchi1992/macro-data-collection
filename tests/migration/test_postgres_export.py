@@ -153,6 +153,7 @@ def test_cli_dry_run_needs_no_r2_credentials(legacy_snapshot):
     assert json.loads(result.stdout)["raw_object_count"] == 1
 
 
+@pytest.mark.parametrize("legacy_snapshot", ["unannotated", "rates_v1"], indirect=True)
 def test_pinned_registry_adds_admission_without_changing_legacy_priority(
     migration, legacy_snapshot, staging
 ):
@@ -162,6 +163,7 @@ def test_pinned_registry_adds_admission_without_changing_legacy_priority(
     engine, root, _ = legacy_snapshot
     _, _, store = staging
     report = migration.migrate(engine, root, store)
+    assert report.exit_code == 0
     release = ReleaseCatalog(store).resolve(
         "us_overnight_rates", report.releases["us_overnight_rates"]
     )
@@ -170,6 +172,7 @@ def test_pinned_registry_adds_admission_without_changing_legacy_priority(
     registry = Registry.model_validate_json(store.get(release.registry_key).body)
     mapping = registry.mapping_for("RATE_US_SOFR", "fred")
     assert mapping.priority == 9
+    assert mapping.transform_json["version"] == 2
     assert mapping.transform_json["dataset_id"] == "us_overnight_rates"
 
 
@@ -197,7 +200,7 @@ def test_rates_reconcile_independently_while_other_assets_remain_archived(
     migration, legacy_snapshot, staging
 ):
     from asset_data.release.catalog import ReleaseCatalog
-    from asset_data.storage.parquet import read_records
+    from asset_data.storage.parquet import read_source_records
     from quant_data_client import QuantDataClient
 
     engine, root, _ = legacy_snapshot
@@ -229,7 +232,7 @@ def test_rates_reconcile_independently_while_other_assets_remain_archived(
     def rows(name):
         release = ReleaseCatalog(store).resolve(name)
         assert release.contract_snapshot.dataset_id == name
-        return [row for part in release.files for row in read_records(store, part)]
+        return [row for part in release.files for row in read_source_records(store, part)]
 
     assert {row["tenor"]: row["yield_pct"] for row in rows(curve)} == {
         "3M": Decimal("3.70"),

@@ -38,7 +38,6 @@ def standardize_record(
         "observation_date": record.observation_date,
         "observation_time": None,
         contract.measure: record.value,
-        "unit": record.unit,
         "release_at": record.release_at,
         "ingested_at": ingested_at,
         "quality_flags": flags,
@@ -46,11 +45,11 @@ def standardize_record(
         "revision_number": record.revision_number,
     }
     instrument, mapping = resolve_source(contract, row, registry)
+    if record.unit != instrument.unit:
+        raise ValueError("Observation unit differs from the source mapping")
     if record.frequency != instrument.frequency:
         raise ValueError("Observation frequency differs from the source mapping")
     if "tenor" in contract.fields:
-        row.update(
-            curve_id=mapping.transform_json["curve_id"], tenor=mapping.transform_json["tenor"]
-        )
+        row["tenor"] = mapping.transform_json["tenor"]
     validate_record(contract, row, registry=registry)
     return row

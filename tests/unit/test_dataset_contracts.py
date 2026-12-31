@@ -43,7 +43,7 @@ def test_ecb_mapping_preserves_quote_direction() -> None:
     assert batch.records[0].unit == "USD_per_EUR"
     with pytest.raises(ValueError, match="not admitted"):
         standardize_record(
-            DatasetRegistry().get_dataset("us_overnight_rates", 1),
+            DatasetRegistry().get_dataset("us_overnight_rates", 2),
             batch.records[0],
             ingested_at=batch.raw.fetched_at,
         )
@@ -67,14 +67,14 @@ def test_conflicting_ecb_source_dimensions_retain_raw(old, new) -> None:
 def test_treasury_coordinates_and_missing_tenor() -> None:
     adapter = TreasuryAdapter(client=FixtureClient("treasury_yield_curve.xml"))
     batch = fetch(adapter, "RATE_US_TSY_10Y")
-    contract = DatasetRegistry().get_dataset("us_treasury_par_yield_curve", 1)
+    contract = DatasetRegistry().get_dataset("us_treasury_par_yield_curve", 2)
     row = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
-    assert (row["curve_id"], row["tenor"], row["yield_pct"], row["unit"]) == (
-        "US_TREASURY_PAR",
-        "10Y",
-        Decimal("4.25"),
-        "percent",
-    )
+    assert (row["tenor"], row["yield_pct"]) == ("10Y", Decimal("4.25"))
+    assert "curve_id" not in row and "unit" not in row
+    assert contract.fields["yield_pct"].unit == "percent"
+    wrong_unit = batch.records[0].model_copy(update={"unit": "basis_points"})
+    with pytest.raises(ValueError, match="unit"):
+        standardize_record(contract, wrong_unit, ingested_at=batch.raw.fetched_at)
     assert fetch(adapter, "RATE_US_TSY_2Y").records == []
 
 
@@ -85,7 +85,7 @@ def test_legacy_candles_are_not_admitted_to_rate_datasets() -> None:
         assert batch.records[0].close == Decimal("108")
         with pytest.raises(ValueError, match="rate observations"):
             standardize_record(
-                DatasetRegistry().get_dataset("us_overnight_rates", 1),
+                DatasetRegistry().get_dataset("us_overnight_rates", 2),
                 batch.records[0],
                 ingested_at=batch.raw.fetched_at,
             )
@@ -93,7 +93,7 @@ def test_legacy_candles_are_not_admitted_to_rate_datasets() -> None:
 
 def test_snapshots_ignore_refetch_time_but_preserve_changed_values() -> None:
     batch = fetch(NyFedAdapter(client=FixtureClient("ny_fed_rates.json")), "RATE_US_SOFR")
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     first = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
     assert first["rate_pct"] == Decimal("3.68")
     later = batch.raw.fetched_at + timedelta(days=1)
@@ -109,7 +109,7 @@ def test_snapshots_ignore_refetch_time_but_preserve_changed_values() -> None:
 
 def test_official_fred_vintages_and_incremental_snapshot() -> None:
     adapter = FredAdapter("test", client=FixtureClient("fred_observations.json"))
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     batch = fetch(adapter, "RATE_US_SOFR")
     rows = [
         standardize_record(contract, r, ingested_at=batch.raw.fetched_at) for r in batch.records
@@ -131,7 +131,7 @@ def test_unregistered_contracts_are_rejected() -> None:
 
 def test_scalar_rejects_unsubstantiated_publication_time() -> None:
     batch = fetch(NyFedAdapter(client=FixtureClient("ny_fed_rates.json")), "RATE_US_SOFR")
-    contract = DatasetRegistry().get_dataset("us_overnight_rates", 1)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)
     row = standardize_record(contract, batch.records[0], ingested_at=batch.raw.fetched_at)
     with pytest.raises(ValueError, match="release_at"):
         validate_record(contract, row | {"release_at": datetime(2026, 7, 1, tzinfo=UTC)})

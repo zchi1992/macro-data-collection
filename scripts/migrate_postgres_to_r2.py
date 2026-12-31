@@ -53,7 +53,7 @@ from asset_data.storage.object_store import (
     WriteConflict,
     key_segment,
 )
-from asset_data.storage.parquet import read_records, write_partitions
+from asset_data.storage.parquet import read_source_records, write_partitions
 from asset_data.storage.writes import write_immutable
 from asset_data.validate.contracts import PUBLISHABLE, validate_record
 from quant_data_client import QuantDataClient
@@ -148,6 +148,16 @@ def _registry(connection: Connection, approved: Registry, report: Reconciliation
                 del mapping.transform_json["dataset_id"]
                 mapping.transform_json.pop("version", None)
             continue
+        # Upgrade only an exact, previously admitted v1 feed in the release copy.
+        # The SQL archive retains its original annotations.
+        target = mapping.transform_json
+        approved_target = definition.transform_json
+        if (
+            target.get("dataset_id") == approved_target["dataset_id"]
+            and target.get("version") == 1
+            and approved_target["version"] == 2
+        ):
+            target["version"] = 2
         for key, value in definition.transform_json.items():
             if mapping.transform_json.setdefault(key, value) != value:
                 report.discrepancies.append(
@@ -349,8 +359,8 @@ def _standard_files(connection, scope: RatesScope, registry, refs, store, report
         for part in write_partitions(buffer, contract, records):
             _transfer(store, part.key, buffer.get(part.key).body, report, verify_only)
             files.append(part)
-            for row in read_records(buffer, part, columns=contract.business_key):
-                staged_keys.add(tuple(row[name] for name in contract.business_key))
+            for row in read_source_records(buffer, part):
+                staged_keys.add(tuple(row[name] for name in contract.source_key))
     stats["staged_versions"] = sum(part.row_count for part in files)
     stats["staged_business_keys"] = len(staged_keys)
     if stats["staged_versions"] != stats["eligible_versions"]:
@@ -573,8 +583,8 @@ def _reconcile_all_keys(
     ]
     groups = defaultdict(list)
     for file in release.files if release else []:
-        for row in read_records(store, file):
-            key = tuple(row[name] for name in contract.business_key)
+        for row in read_source_records(store, file):
+            key = tuple(row[name] for name in contract.source_key)
             groups[key].append(history_row(contract, row))
     # Assign reader ordinals over the staged history before provider filtering.
     version_rows = (

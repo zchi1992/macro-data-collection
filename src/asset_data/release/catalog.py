@@ -13,7 +13,7 @@ from asset_data.metadata.references import SourceReferences, load_references
 from asset_data.metadata.registry import DatasetRegistry
 from asset_data.release.references import pin_references, read_references
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
-from asset_data.storage.parquet import read_records, verify_file
+from asset_data.storage.parquet import read_source_records, verify_file
 from asset_data.storage.writes import write_if_unchanged, write_immutable
 
 _capture_index = TypeAdapter(list[CaptureFile])
@@ -221,18 +221,18 @@ class ReleaseCatalog(ReleaseReader):
             return
         # Repartitioning may change file boundaries. Every prior version, including
         # its timestamps and quality, must still be present in the replacement files.
-        columns = list(self.contract(parent).storage_fields)
+        columns = list(self.contract(parent).source_fields)
         required_fields = set(columns)
         missing: Counter[tuple[object, ...]] = Counter(
             _history_key(row, columns)
             for file in parent.files
             if file.key in retired
-            for row in read_records(self.store, file, columns)
+            for row in read_source_records(self.store, file)
         )
         for file in release.files:
             if file.key in prior_keys:
                 continue
-            for row in read_records(self.store, file, columns):
+            for row in read_source_records(self.store, file):
                 if not required_fields.issubset(row):
                     raise ValueError("Replacement schema omits fields from published history")
                 version = _history_key(row, columns)

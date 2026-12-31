@@ -21,13 +21,15 @@ fresh prefix before switching readers. The collector rejects mixed versions.
 Earlier releases remain readable at their original prefix with their pinned
 definition. Generic pre-refactor staging files require their original reader.
 
-Install the updated client before publishing releases from the grouped rates file.
-Earlier v1 clients require a dataset description in the manifest. The current
-reader accepts both formats. Descriptions now live in the dictionary and the
-Parquet schema stays at v1.
+Both rates datasets use v2. The dataset ID identifies the curve and each
+measure declares its own unit in the definition and dictionary. Files group
+observations by source mapping within each date partition. The Parquet footer
+records the provider and code once per file. These values are covered by the
+file digest. The reader uses the pinned mapping priorities to return one
+eligible observation per primary key. Earlier v1 releases retain their
+original columns when read by ID.
 
-Both files store public fields directly, including `provider`, `provider_code`
-and a list of distinct warning IDs in `quality_flags`. Detailed findings stay
+The public field `quality_flags` contains distinct warning IDs. Detailed findings stay
 in run reports. A historical warning without rule IDs uses `legacy_warning`.
 Two internal columns preserve revision evidence, `provider_vintage_date` and
 `revision_number`. A verified ALFRED vintage establishes daily availability.

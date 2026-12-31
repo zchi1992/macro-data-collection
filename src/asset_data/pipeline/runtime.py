@@ -22,7 +22,7 @@ from asset_data.release.publication import build_release
 from asset_data.release.references import pin_references
 from asset_data.settings import Settings
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
-from asset_data.storage.parquet import read_records, write_partitions
+from asset_data.storage.parquet import read_source_records, write_partitions
 from asset_data.storage.writes import write_immutable
 from asset_data.validate.batch import BatchQualityError, quality_findings, validate_batch
 from asset_data.validate.checks import QualityEngine, load_quality_rules
@@ -268,18 +268,20 @@ class CollectionRunner:
             previous, etag, pending_repeats = self.catalog.capture_state(dataset_id)
             if task_key and (committed := self._find_task(previous, task_key)):
                 return committed
+            if previous and previous.contract_version != contract.version:
+                raise ValueError("Migrate history into an isolated prefix before changing version")
             previous_outcomes = previous.outcomes if previous else {}
             committed = (
                 row
                 for file in (previous.files if previous else [])
                 if rows and file.max_date >= start and file.min_date <= end
-                for row in read_records(self.store, file)
+                for row in read_source_records(self.store, file)
             )
             repeated_rows = (
                 row
                 for file in [*(previous.repeated_files if previous else []), *pending_repeats]
                 if rows and file.max_date >= start and file.min_date <= end
-                for row in read_records(self.store, file)
+                for row in read_source_records(self.store, file)
             )
             window = ReleaseWindow(contract, committed, repeated_rows)
             reviewed = dict(outcomes)

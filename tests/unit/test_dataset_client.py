@@ -32,7 +32,6 @@ def observation(value=12, *, ingested_at=INGESTED, instrument_id=SOFR, **overrid
         else {
             "provider": "us_treasury",
             "provider_code": "BC_10YEAR",
-            "curve_id": "US_TREASURY_PAR",
             "tenor": "10Y",
             "yield_pct": Decimal(str(value)),
         }
@@ -41,7 +40,6 @@ def observation(value=12, *, ingested_at=INGESTED, instrument_id=SOFR, **overrid
         "instrument_id": instrument_id,
         "observation_date": DAY,
         "observation_time": None,
-        "unit": "percent",
         "ingested_at": ingested_at,
         "release_at": None,
         "quality_flags": [],
@@ -54,8 +52,9 @@ def observation(value=12, *, ingested_at=INGESTED, instrument_id=SOFR, **overrid
 
 def publish(store, release_id, rows, *, dataset=FUNDING, previous=None, registry=None, **kwargs):
     registry_key = pin_references(store, registry) if registry else None
-    files = write_partitions(store, DatasetRegistry().get_dataset(dataset, 1), rows)
+    files = write_partitions(store, DatasetRegistry().get_dataset(dataset, 2), rows)
     release = DatasetRelease(
+        contract_version=2,
         release_id=release_id,
         dataset_id=dataset,
         files=[*(previous.files if previous else []), *files],
@@ -80,15 +79,15 @@ def test_independent_releases_and_native_columns():
 
     pinned = QuantDataClient(store, release_id="treasury")
     assert pinned.list_datasets() == [CURVE]
-    curve = pinned.get_dataset(CURVE, version=1)
+    curve = pinned.get_dataset(CURVE, version=2)
     assert curve.attrs["release_id"] == "treasury"
     assert curve.attrs["dataset_id"] == CURVE
-    assert curve.attrs["contract_version"] == 1
-    assert curve[
-        ["curve_id", "tenor", "yield_pct", "provider", "provider_code"]
-    ].values.tolist() == [["US_TREASURY_PAR", "10Y", Decimal("4.25"), "us_treasury", "BC_10YEAR"]]
+    assert curve.attrs["contract_version"] == 2
+    assert curve[["tenor", "yield_pct"]].values.tolist() == [["10Y", Decimal("4.25")]]
+    removed = {"curve_id", "provider", "provider_code", "unit"}
+    assert removed.isdisjoint(curve)
     assert not {"rate_pct", "provider_id", "value", "provider_symbol"} & set(curve)
-    description = pinned.describe_dataset(CURVE, version=1)
+    description = pinned.describe_dataset(CURVE, version=2)
     assert description["release_id"] == "treasury"
     assert description["fields"]["yield_pct"]["unit"] == "percent"
     assert list(description["fields"]) == list(curve)
@@ -99,15 +98,16 @@ def test_independent_releases_and_native_columns():
     with pytest.raises(FileNotFoundError):
         pinned.describe_dataset(FUNDING)
     with pytest.raises(ValueError, match="version"):
-        pinned.get_dataset(CURVE, version=2)
+        pinned.get_dataset(CURVE, version=3)
     with pytest.raises(ValueError, match="version"):
-        pinned.describe_dataset(CURVE, version=2)
+        pinned.describe_dataset(CURVE, version=3)
     with pytest.raises(FileNotFoundError):
         QuantDataClient(store, release_id="missing").list_datasets()
 
     funding = client.get_dataset(FUNDING)
     assert funding.attrs["release_id"] == "funding"
     assert funding["rate_pct"].tolist() == [Decimal("3.68")]
+    assert removed.isdisjoint(funding)
     assert "yield_pct" not in funding
     assert pinned.get_latest_series([SOFR]).empty
     assert client.get_latest_series()["instrument_id"].tolist() == [SOFR, TEN_YEAR]
@@ -129,7 +129,7 @@ def test_snapshot_visible_only_after_ingestion():
     assert after["provider_id"].tolist() == ["ny_fed"]
     assert after["provider_symbol"].tolist() == ["525"]
     assert after["provider"].tolist() == ["Federal Reserve Bank of New York"]
-    assert after.attrs == {"dataset_id": FUNDING, "release_id": "initial", "contract_version": 1}
+    assert after.attrs == {"dataset_id": FUNDING, "release_id": "initial", "contract_version": 2}
 
 
 def test_native_quality_flags_preserve_warning_ids():
@@ -335,8 +335,8 @@ def test_pinned_release_obeys_historical_provider_priority():
     assert history["provider_id"].tolist() == ["ny_fed", "fred"]
     assert history["value"].tolist() == [12, 13]
     funding = QuantDataClient(store).get_dataset(FUNDING)
-    assert funding["provider"].tolist() == ["ny_fed", "fred"]
-    assert funding["provider_code"].tolist() == ["525", "SOFR"]
+    assert {"provider", "provider_code", "unit"}.isdisjoint(funding)
+    assert history["unit"].tolist() == ["percent", "percent"]
     assert funding["rate_pct"].tolist() == [12, 13]
 
 
@@ -407,9 +407,9 @@ def test_native_vintage_ranks_only_sources_known_on_the_requested_day():
     client = QuantDataClient(store, release_id="backfilled")
     assert client.get_dataset(FUNDING, vintage=DAY).empty
     early = client.get_dataset(FUNDING, vintage=date(2026, 7, 2))
-    assert early[["provider", "rate_pct"]].values.tolist() == [["fred", 13]]
+    assert early["rate_pct"].tolist() == [13]
     later = client.get_dataset(FUNDING, vintage=date(2026, 7, 3))
-    assert later[["provider", "rate_pct"]].values.tolist() == [["ny_fed", 12]]
+    assert later["rate_pct"].tolist() == [12]
 
 
 def test_curve_correction_preserves_other_maturities_for_the_same_day():
@@ -457,3 +457,30 @@ def test_missing_pinned_definition_cannot_fall_back_to_local_metadata():
         client.list_instruments()
     with pytest.raises(ValueError, match="definition"):
         client.list_datasets()
+
+
+def test_identical_values_keep_both_sources_but_return_one_public_row():
+    from asset_data.storage.parquet import read_records
+
+    store = MemoryObjectStore()
+    release = publish(
+        store, "two-sources", [observation(), observation(provider="fred", provider_code="SOFR")]
+    )
+    assert len({part.sha256 for part in release.files}) == 2
+    rows = [row for part in release.files for row in read_records(store, part)]
+    assert rows[0] == rows[1]
+    assert {"provider", "provider_code", "unit", "curve_id"}.isdisjoint(rows[0])
+    client = QuantDataClient(store, release_id="two-sources")
+    assert client.get_dataset(FUNDING)["rate_pct"].tolist() == [12]
+    assert client.get_series_revisions(SOFR, DAY)["provider_id"].tolist() == ["ny_fed", "fred"]
+
+    # Dropping one provider would erase history even when both values were equal.
+    replacement = release.model_copy(
+        update={
+            "release_id": "lost-source",
+            "parent_release_id": release.release_id,
+            "files": release.files[:1],
+        }
+    )
+    with pytest.raises(ValueError, match="history"):
+        ReleaseCatalog(store).publish(FUNDING, replacement)

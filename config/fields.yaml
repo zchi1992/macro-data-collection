@@ -1,10 +1,7 @@
 # Only fields referenced by a dataset become public columns.
 instrument_id: {type: string}
-provider: {type: string}
-provider_code: {type: string}
 observation_date: {type: date}
 observation_time: {type: time, nullable: true}
 release_at: {type: timestamp, nullable: true}
 ingested_at: {type: timestamp}
 quality_flags: {type: "list[string]"}
-unit: {type: string}

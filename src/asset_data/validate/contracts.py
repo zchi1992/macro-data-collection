@@ -92,10 +92,11 @@ def validate_record(
     *,
     registry: SourceReferences | None = None,
 ) -> None:
-    unknown = record.keys() - contract.storage_fields.keys()
+    fields = contract.source_fields
+    unknown = record.keys() - fields.keys()
     if unknown:
         raise ValueError(f"Unmapped fields: {sorted(unknown)}")
-    for name, spec in contract.storage_fields.items():
+    for name, spec in fields.items():
         _check_type(name, spec, record.get(name))
     instrument, mapping = resolve_source(contract, record, registry)
     ingested = cast(datetime, record["ingested_at"])
@@ -110,12 +111,11 @@ def validate_record(
         raise ValueError("Duplicate quality_flags")
     if instrument.unit != contract.fields[contract.measure].unit:
         raise ValueError("Source unit differs from the dataset measure")
-    _require(record, {"unit": instrument.unit, "observation_time": None})
+    _require(record, {"observation_time": None})
     if "tenor" in contract.fields:
-        _require(
-            record,
-            {
-                "curve_id": mapping.transform_json.get("curve_id"),
-                "tenor": mapping.transform_json.get("tenor"),
-            },
-        )
+        _require(record, {"tenor": mapping.transform_json.get("tenor")})
+    # Verify immutable v1 files against their original pinned mappings.
+    if "unit" in contract.fields:
+        _require(record, {"unit": instrument.unit})
+    if "curve_id" in contract.fields:
+        _require(record, {"curve_id": mapping.transform_json.get("curve_id")})

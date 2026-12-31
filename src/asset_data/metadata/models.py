@@ -41,12 +41,31 @@ class DatasetDefinition(BaseModel):
 
     @property
     def business_key(self) -> list[str]:
-        """Keep competing providers separate until the client selects a source."""
+        return list(self.primary_key)
+
+    @property
+    def source_key(self) -> list[str]:
+        """Track revisions separately until the reader applies mapping priority."""
         return [*self.primary_key, "provider"]
 
     @property
+    def source_fields(self) -> dict[str, FieldSpec]:
+        """Internal rows also carry the source attached to their Parquet file."""
+        return self.storage_fields | {
+            "provider": FieldSpec(type="string"),
+            "provider_code": FieldSpec(type="string"),
+        }
+
+    @property
     def measure(self) -> str:
-        return next(name for name, field in self.fields.items() if field.unit)
+        """The scalar rate used by the current source adapters and SQL aliases."""
+        # Extra measures such as volume may precede the rate in field order.
+        candidates = [name for name in ("rate_pct", "yield_pct") if name in self.fields]
+        if not candidates:
+            candidates = [name for name, field in self.fields.items() if field.unit]
+        if len(candidates) != 1:
+            raise ValueError("Scalar conversion requires one identifiable measure")
+        return candidates[0]
 
     @property
     def storage_fields(self) -> dict[str, FieldSpec]:
@@ -60,10 +79,15 @@ class DatasetDefinition(BaseModel):
     def validate_dimensions(self) -> Self:
         if len(self.storage_fields) != len(self.fields) + 2:
             raise ValueError("Reserved revision field")
-        measures = [field for field in self.fields.values() if field.unit]
-        if len(measures) != 1 or measures[0].type != "decimal" or measures[0].nullable:
-            raise ValueError("Rate datasets require one non-null decimal measure with a unit")
-        if len(set(self.business_key)) != len(self.business_key):
+        rate = self.fields[self.measure]
+        if rate.type != "decimal" or rate.nullable or not rate.unit:
+            raise ValueError("Rate datasets require a non-null decimal measure with a unit")
+        if (
+            self.version >= 2
+            and {"provider", "provider_code", "curve_id", "unit"} & self.fields.keys()
+        ):
+            raise ValueError("Source and dataset metadata cannot be rate columns")
+        if len(set(self.source_key)) != len(self.source_key):
             raise ValueError("Duplicate field in business key")
         for name in self.business_key:
             if name not in self.fields or self.fields[name].nullable:

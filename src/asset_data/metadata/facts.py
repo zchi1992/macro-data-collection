@@ -15,7 +15,7 @@ def fact_hash(contract: DatasetDefinition, record: Mapping[str, object]) -> str:
     """Hash fact content independently of repeat capture time and quality review."""
     excluded = {"quality_flags", "ingested_at"}
     content: dict[str, Any] = {}
-    for name in contract.storage_fields.keys() - excluded:
+    for name in contract.source_fields.keys() - excluded:
         value = record.get(name)
         if isinstance(value, Decimal):
             integral, _, fraction = format(value, "f").partition(".")
@@ -36,6 +36,7 @@ def history_row(definition: DatasetDefinition, row: Mapping[str, Any]) -> dict[s
         "provider_id": row["provider"],
         "provider_symbol": row["provider_code"],
         "value": row[definition.measure],
+        "unit": definition.fields[definition.measure].unit,
         "quality_status": "warning" if row["quality_flags"] else "valid",
         "frequency": "daily",
         "available_at": (
