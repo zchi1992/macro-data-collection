@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
+from functools import cache
+from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
@@ -11,7 +13,7 @@ from asset_data.metadata.facts import fact_hash, history_row
 from asset_data.metadata.manifests import DatasetRelease, SourceOutcome
 from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import SourceReferences
-from asset_data.metadata.registry import DatasetRegistry
+from asset_data.metadata.registry import DatasetRegistry, read_document
 from asset_data.release.catalog import ReleaseReader
 from asset_data.settings import Settings
 from asset_data.storage.object_store import ObjectStore, S3ObjectStore
@@ -20,6 +22,18 @@ from quant_data_client.compat import LEGACY_COLUMNS
 
 type Row = dict[str, Any]
 type View = Literal["history", "latest", "revisions"]
+
+
+@cache
+def _dataset_names() -> dict[str, str]:
+    """Only metadata display needs the reader notes, bundled with installed wheels."""
+    path = Path(__file__).with_name("descriptions.yaml")
+    if not path.is_file():
+        path = Path(__file__).resolve().parents[2] / "docs/datasets/descriptions.yaml"
+    if not path.is_file():
+        return {}
+    entries = read_document(path)["datasets"]
+    return {key: entry["name"] for key, entry in entries.items()}
 
 
 class QuantDataClient:
@@ -87,6 +101,7 @@ class QuantDataClient:
         definition = self.catalog.contract(release)
         return {
             **definition.model_dump(),
+            "name": definition.legacy_name or _dataset_names().get(dataset_id, dataset_id),
             "schema_hash": definition.schema_hash,
             "schema_id": definition.schema_id,
             "release_id": release.release_id,

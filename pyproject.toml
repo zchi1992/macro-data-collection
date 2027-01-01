@@ -49,6 +49,7 @@ packages = ["src/asset_data", "src/asset_data_client", "src/quant_data_client"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "config" = "asset_data/config"
+"docs/datasets/descriptions.yaml" = "quant_data_client/descriptions.yaml"
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers --strict-config"

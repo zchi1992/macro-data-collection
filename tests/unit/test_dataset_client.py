@@ -66,6 +66,21 @@ def publish(store, release_id, rows, *, dataset=FUNDING, previous=None, registry
     return release
 
 
+def test_display_name_comes_from_reader_notes_unless_pinned_in_a_legacy_release():
+    import json
+
+    store = MemoryObjectStore()
+    publish(store, "first", [observation()])
+    key = f"catalog/{FUNDING}/releases/first.json"
+    manifest = json.loads(store.get(key).body)
+    assert "name" not in manifest["contract_snapshot"]
+    client = QuantDataClient(store, release_id="first")
+    assert client.describe_dataset(FUNDING)["name"] == "Overnight funding rates"
+    manifest["contract_snapshot"]["name"] = "Historical display title"
+    store.put(key, json.dumps(manifest).encode())
+    assert client.describe_dataset(FUNDING)["name"] == "Historical display title"
+
+
 def test_independent_releases_and_native_columns():
     store = MemoryObjectStore()
     client = QuantDataClient(store)

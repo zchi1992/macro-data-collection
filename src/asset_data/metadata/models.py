@@ -35,8 +35,8 @@ class DatasetDefinition(BaseModel):
 
     dataset_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     version: int = Field(ge=1, strict=True)
-    name: str
-    # Accept notes from early v1 manifests without publishing them again.
+    # Read historical display text without adding it to new contracts.
+    legacy_name: str | None = Field(default=None, validation_alias="name", exclude=True)
     description: str | None = Field(default=None, exclude=True)
     frequency: str
     # Older pinned releases used primary_key. Only accept that spelling on input.

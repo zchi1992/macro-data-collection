@@ -35,6 +35,7 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
     assert curve.business_key == ["observation_date", "tenor"]
     assert funding.business_key == ["observation_date", "instrument_id"]
     for definition in [curve, funding]:
+        assert "name" not in definition.model_dump()
         assert {"curve_id", "provider", "provider_code", "unit"}.isdisjoint(definition.fields)
         assert definition.source_key == [*definition.business_key, "provider"]
     curve.fields.clear()
@@ -44,7 +45,9 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
             registry.get_dataset(name, version)
 
 
-@pytest.mark.parametrize("bad", ["typo", "duplicate", "key", "category", "region", "version"])
+@pytest.mark.parametrize(
+    "bad", ["typo", "duplicate", "key", "category", "region", "version", "name"]
+)
 def test_invalid_definitions_are_rejected(tmp_path, bad):
     copytree("config", tmp_path / "config")
     root = tmp_path / "config"
@@ -63,6 +66,8 @@ def test_invalid_definitions_are_rejected(tmp_path, bad):
         doc["typo"] = doc.pop("us")
     if bad == "version":
         doc["us"][FUNDING]["version"] = 2
+    if bad == "name":
+        doc["us"][FUNDING]["name"] = "Funding"
     path.write_text(yaml.safe_dump(doc))
     with pytest.raises(ValueError):
         DatasetRegistry(root).get_dataset(FUNDING, 2)
@@ -141,7 +146,7 @@ def test_loader_rejects_absent_fields_section(tmp_path):
     root = tmp_path / "config"
     copytree("config", root)
     path = root / "datasets/rates.yaml"
-    path.write_text("us:\n  incomplete:\n    name: Incomplete\n")
+    path.write_text("us:\n  incomplete:\n    frequency: daily\n")
     with pytest.raises(ValueError, match="fields"):
         DatasetRegistry(root)
 

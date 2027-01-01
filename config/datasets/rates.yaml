@@ -1,6 +1,5 @@
 us:
   us_treasury_par_yield_curve:
-    name: Treasury par yield curve
     frequency: daily
     business_key: [observation_date, tenor]
     fields:
@@ -14,7 +13,6 @@ us:
       quality_flags: {ref: quality_flags}
 
   us_overnight_rates:
-    name: Overnight funding rates
     frequency: daily
     business_key: [observation_date, instrument_id]
     fields:

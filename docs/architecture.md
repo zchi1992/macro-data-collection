@@ -27,7 +27,7 @@ could disagree with the request, parser or dataset definition.
 | When do we poll and retry? | [Schedules](../config/schedules.yaml) group provider and resource references by calendar, timing and collection frequency. |
 | What does a published row mean? | [Datasets](../config/datasets/rates.yaml) own observation frequency, business keys and columns. The [field dictionary](../config/fields.yaml) defines reusable column types. |
 | How do source values become those columns? | [Mappings](../config/mappings/rates.yaml) select fields, units, dimensions and priorities. Python parsers implement transformations. |
-| Where do readers find descriptions? | The [data dictionary](datasets/index.md) combines the schema and mappings with [reader notes](datasets/descriptions.yaml). |
+| Who owns display names and descriptions? | [Reader notes](datasets/descriptions.yaml) store each dataset's `name` and `description` by ID. The [data dictionary](datasets/index.md) combines them with the schema and mappings. |
 
 A resource is a provider's raw dataset. An endpoint is the interface used
 to fetch it. FRED's `series_observations` endpoint takes one series per
@@ -35,6 +35,10 @@ request. `SOFR` and `DGS10` therefore have separate raw keys. The FRED
 `series` keys in a mapping reference those resource IDs directly. Treasury
 returns all maturities in one table. A new tenor on that table needs a column
 mapping and coverage checks, with no extra HTTP job.
+
+NY Fed's [Reference Rates](source_matrix.md#dataset-mapping) group includes
+an all-rates search. The local resource ID `reference_rates` identifies its
+complete response. The parser selects SOFR after archival.
 
 Use `file_type: json` to request JSON from FRED. Omit `response_format`.
 The parser owns decoding and the archive records the actual HTTP content type,

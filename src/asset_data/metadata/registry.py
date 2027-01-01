@@ -87,6 +87,8 @@ def _definition(
         raise ValueError(f"Use the mapping key for dataset_id in {path}")
     if "version" in document:
         raise ValueError(f"Remove version from {dataset_id} in {path}. Schema IDs are derived.")
+    if "name" in document:
+        raise ValueError(f"Move the name of {dataset_id} to docs/datasets/descriptions.yaml")
     if not isinstance(document.get("fields"), dict):
         raise ValueError(f"Expected a fields mapping in {path}")
     fields = _mapping(document["fields"], path).copy()

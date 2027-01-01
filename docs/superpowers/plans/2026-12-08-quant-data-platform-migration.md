@@ -295,8 +295,8 @@ Tidy Data rule of one observation per row. Similar inputs may serve different
 questions. Use views or derived datasets for later combinations and splits.
 Group definitions by economic category in `config/datasets/<category>.yaml`.
 Use region and dataset ID as successive keys. Parent directories are optional.
-Keep dataset and field descriptions in `docs/datasets/descriptions.yaml`.
-Declare each dataset's name, frequency, business key, fields and units. Reference
+Keep display names and descriptions in `docs/datasets/descriptions.yaml`.
+Declare each dataset's frequency, business key, fields and units. Reference
 `config/fields.yaml` explicitly where appropriate. Document source evidence in
 `docs/source_matrix.md`. Rebuild the dictionary using
 `uv run python scripts/generate_dataset_dictionary.py > docs/datasets/index.md`.
@@ -430,8 +430,8 @@ change. Earlier passing fixtures remain useful without closing live checks.
 
 
 The [active configuration](../../../config/mappings/rates.yaml) uses Treasury
-tables and two SOFR series. The New York Fed request selects event code `525`,
-then `rate_type` selects SOFR from the returned rows. The current priorities
+tables and two SOFR series. The New York Fed request fetches all reference rates.
+The mapping retains code `525` and selects SOFR by `rate_type`. The current priorities
 are 1 for Treasury and the New York Fed and 20 for FRED.
 
 The following **comparison only** excerpt uses the legacy priorities

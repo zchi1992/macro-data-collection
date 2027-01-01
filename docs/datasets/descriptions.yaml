@@ -4,8 +4,12 @@ regions:
   us: United States
 
 datasets:
-  us_treasury_par_yield_curve: Compare nominal US Treasury par yields across maturities. Missing tenors have no row.
-  us_overnight_rates: Track the Secured Overnight Financing Rate (SOFR) by effective date. The New York Fed normally publishes it around 08:00 Eastern time on the next business day.
+  us_treasury_par_yield_curve:
+    name: Treasury par yield curve
+    description: Compare nominal US Treasury par yields across maturities. Missing tenors have no row.
+  us_overnight_rates:
+    name: Overnight funding rates
+    description: Track the Secured Overnight Financing Rate (SOFR) by effective date. The New York Fed normally publishes it around 08:00 Eastern time on the next business day.
 
 fields:
   tenor: Time to maturity in months (M) or years (Y), assigned by the source mapping.

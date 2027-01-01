@@ -42,6 +42,9 @@ creation. A client following latest evaluates age at query time.
 
 The optional `version` argument checks the legacy rates format. Use
 `describe_dataset(dataset_id)["schema_hash"]` to compare resolved schemas.
+The returned `name` comes from the [reader notes](datasets/descriptions.yaml)
+bundled with the client, falling back to the dataset ID. Older releases keep
+their pinned name. Upgrade readers before publishing snapshots without `name`.
 Choose the release with `release_id` when constructing the client. A mismatch
 raises an error. A release must include a definition and pinned source mappings.
 Keep older generic staging prefixes paired with their previous client version.

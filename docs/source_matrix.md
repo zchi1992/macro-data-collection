@@ -78,6 +78,15 @@ The legacy PostgreSQL inventory does not grant publication access.
 | NY Fed | [Overnight funding rates](../config/datasets/rates.yaml) | Select `type=SOFR` from the [reference rates](../tests/fixtures/ny_fed_rates.json) by effective date. Retain the revision indicator. |
 | FRED | [Overnight funding rates](../config/datasets/rates.yaml) | Use SOFR as a backup. Preserve [gaps and ALFRED vintage dates](../tests/fixtures/fred_observations.json). |
 
+The New York Fed [OpenAPI specification](https://markets.newyorkfed.org/static/docs/markets-api.yml)
+groups these endpoints under **Reference Rates**. The R2 collector uses the local
+ID `reference_rates` for [all rates](https://markets.newyorkfed.org/api/rates/all/search.json?startDate=2025-06-02&endDate=2025-06-02&type=rate).
+It sends `startDate`, `endDate` and `type=rate`, archives the complete response,
+then selects rows with `type=SOFR` from `refRates`. The mapping retains `525`
+for legacy source identity. The current request omits `eventCodes`.
+The separate [SOFR endpoint](https://markets.newyorkfed.org/api/rates/secured/sofr/search.json?startDate=2025-06-02&endDate=2025-06-02&type=rate)
+uses `sofr` as the path parameter `ratetype`.
+
 For comparison, the corresponding FRED constant maturity codes are `DGS3MO`,
 `DGS2`, `DGS5`, `DGS10` and `DGS30`. These feeds are outside the active schedule.
 The [Wind example](../config/import_mappings/wind.yaml) is a disabled synthetic

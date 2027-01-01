@@ -43,19 +43,22 @@ def _tables(
         "|---|---|---|---|",
     ]
     details: list[str] = []
-    for dataset in sorted(definitions, key=lambda d: d.name, reverse=True):
-        anchor = dataset.name.lower().replace(" ", "-")
+    labels = notes["datasets"]
+    for dataset in sorted(definitions, key=lambda d: labels[d.dataset_id]["name"], reverse=True):
+        entry = labels[dataset.dataset_id]
+        title = entry["name"]
+        anchor = title.lower().replace(" ", "-")
         index.append(
-            f"| [{dataset.name}](#{anchor}) | `{dataset.dataset_id}` | "
+            f"| [{title}](#{anchor}) | `{dataset.dataset_id}` | "
             f"`{dataset.schema_id}` | {dataset.frequency} |"
         )
         key = ", ".join(f"`{name}`" for name in dataset.business_key)
         details.extend(
             [
                 "",
-                f"#### {dataset.name}",
+                f"#### {title}",
                 "",
-                notes["datasets"][dataset.dataset_id],
+                entry["description"],
                 "",
                 f"The business key is {key}.",
                 "",
