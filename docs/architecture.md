@@ -154,10 +154,22 @@ derived measure pipeline remain future work.
 - **Dataset boundaries.** Similar source layouts alone never justify combining
   datasets. Use views or derived datasets for consumer-specific splits, joins
   and reshaping.
-- **Definition versions.** Increment `version` for changes to keys, fields, types,
-  nullability, units or meaning. Keep it stable across daily updates and corrections.
-  Each dataset has its own release history. Pin each release separately.
-- **Registry scope.** The registry tracks dataset definitions by dataset ID and version.
+- **Schema identity.** Omit `version`, `schema_id` and `schema_hash` from dataset
+  and mapping YAML. Resolve shared fields and defaults, then hash the ordered
+  business key, observation frequency and each public field's name, type,
+  nullability and unit. Use SHA-256 over compact UTF-8 JSON with sorted object keys.
+  Display names, descriptions, column order, providers, mappings, schedules and
+  partition layout do not affect the hash.
+- **Schema compatibility.** Store the full 64-character `schema_hash` in the release
+  manifest. Use its first **8 lowercase hexadecimal characters** as `schema_id`
+  in the object key (`schema=1a2b3c4d/`). Within a dataset, reject a short ID
+  already bound to a different full hash. Compare full hashes before appending.
+  Migrate incompatible schemas into a separate prefix. Review changes in economic
+  meaning even when the fields stay the same.
+- **Release identity.** Daily updates and corrections create new releases under
+  the same schema. Pin each dataset's `release_id` to reproduce an analysis.
+- **Registry scope.** The registry holds one current definition per dataset ID.
+  Readers use the definition pinned in each release.
   Each domain maintains instrument data in its own reference datasets, such as
   equity universe membership and bond terms. New listings and bond issues enter
   these datasets as records without a separate registry entry.
