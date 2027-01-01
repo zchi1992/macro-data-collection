@@ -14,42 +14,6 @@ applications with shared, consistent and traceable datasets. Consumers can
 access the latest data, reproduce a specific dataset version and retrieve
 information as it was known at a historical point in time.
 
-## Configuration ownership
-
-**Give each setting one purpose and one owner.** Add a key only when a
-consumer uses it to change behavior, validate input or describe a public
-contract. Reference the owner by ID. Remove redundant declarations that
-could disagree with the request, parser or dataset definition.
-
-| Question | Owner |
-|---|---|
-| Which raw tables or series can we request? | [Provider files](../config/providers) group bare resource IDs by HTTP endpoint. |
-| When do we poll and retry? | [Schedules](../config/schedules.yaml) group provider and resource references by calendar, timing and collection frequency. |
-| What does a published row mean? | [Datasets](../config/datasets/rates.yaml) own observation frequency, business keys and columns. The [field dictionary](../config/fields.yaml) defines reusable column types. |
-| How do source values become those columns? | [Mappings](../config/mappings/rates.yaml) select fields, units, dimensions and priorities. Python parsers implement transformations. |
-| Who owns display names and descriptions? | [Reader notes](datasets/descriptions.yaml) store each dataset's `name` and `description` by ID. The [data dictionary](datasets/index.md) combines them with the schema and mappings. |
-
-A resource is a provider's raw dataset. An endpoint is the interface used
-to fetch it. FRED's `series_observations` endpoint takes one series per
-request. `SOFR` and `DGS10` therefore have separate raw keys. The FRED
-`series` keys in a mapping reference those resource IDs directly. Treasury
-returns all maturities in one table. A new tenor on that table needs a column
-mapping and coverage checks, with no extra HTTP job.
-
-NY Fed's [Reference Rates](source_matrix.md#dataset-mapping) group includes
-an all-rates search. The local resource ID `reference_rates` identifies its
-complete response. The parser selects SOFR after archival.
-
-Use `file_type: json` to request JSON from FRED. Omit `response_format`.
-The parser owns decoding and the archive records the actual HTTP content type,
-including unexpected responses. Credentials come from runtime settings.
-
-The current scheduler supports daily targets on the configured calendar.
-Declaring a resource alone never activates it. The rates publisher needs
-one unambiguous dataset per scheduled resource. The three active resources
-are Treasury's nominal curve, NY Fed reference rates and FRED SOFR.
-WindPy collection requires a local terminal and remains deferred.
-
 ## Data Flow
 
 ### Collection and publication
@@ -147,6 +111,12 @@ derived measure pipeline remain future work.
 
 ## Architecture Invariants
 
+- **Configuration ownership.** Define each setting once. Reference shared
+  definitions by ID. Configure only what affects behavior, validation or the
+  public data contract.
+  Providers define resources and requests, schedules define when to collect,
+  datasets define schemas, and mappings link source fields to output fields.
+  Keep parsing and transformation logic in code and display text in documentation.
 - **Observation identity.** Each standardized dataset declares a `business_key`.
   For a Treasury curve, the date and tenor identify one observation. Multiple
   providers and revisions can share that key. The reader returns one eligible
