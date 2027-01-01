@@ -66,6 +66,9 @@ those two datasets.
 
 ## Progress
 
+- [x] (2027-01-01) Separated PostgreSQL commands, production scheduling and
+  sample verification. Checked CLI compatibility, replay and report keys.
+
 - [x] (2027-01-01) Derived schema identity from resolved fields, removed manual
   YAML versions and verified short-ID collisions, old releases and migration.
 
@@ -178,6 +181,10 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
+Keep scheduled and manual R2 publication separate from PostgreSQL commands.
+Move the simulated provider and clock into verification code. Run the same
+scheduler against memory in tests and the isolated staging prefix in Actions.
+
 Use the first eight hexadecimal digits of a dataset's full schema hash in object
 keys. Keep the full digest in each new manifest and bind a short ID to one digest
 per dataset. This keeps paths short and prevents an ambiguous append. Preserve
@@ -223,6 +230,11 @@ On 2026-12-11 the owner approved classification before schema design. Record fam
 Retain raw batches and all objects referenced by published releases. Market and fundamental revisions are assumed infrequent, with bounded overlap rather than full-history refreshes. These decisions preserve reproducibility without requiring continuous historical re-collection.
 
 ## Outcomes & Retrospective
+
+The staging workflow's shell steps published two sample datasets on a local
+S3 emulator. A repeat skipped both targets. All 23 objects, including both
+reports, stayed under `fixtures/schedule/`. No live providers or private buckets
+were used. The CLI rejects sample flags before opening a store.
 
 On 2027-01-01 all 218 tests passed with a fresh PostgreSQL 18 database.
 Both saved v2 fixtures supported a pinned read, rollback and append under
@@ -506,7 +518,7 @@ interfaces as the source references change.
 
 
 Check `src/asset_data/pipeline/planner.py`, `pipeline/state.py`,
-`pipeline/runtime.py`, `cli/app.py`, `config/schedules.yaml` and
+`pipeline/runtime.py`, `cli/schedule.py`, `config/schedules.yaml` and
 `.github/workflows/collect-data.yml` against the following behavior.
 
 - `plan_due_jobs(now: datetime, schedules: Sequence[DatasetSchedule], state: ScheduleState) -> SchedulePlan`
@@ -522,10 +534,14 @@ Check `src/asset_data/pipeline/planner.py`, `pipeline/state.py`,
 3. Test DST transitions, exchange holidays, not-yet-published data, missed hourly invocations, retry deadline, and duplicate invocation with a fixed clock.
 4. Support schedule configuration for timezone, calendar, earliest check, polling interval, retry delays, deadline, bounded lookback, and release window.
 5. Use `asset-data schedule preview --now <ISO-8601>` to show due/waiting/skipped/retry jobs and reasons without network or storage writes. Task 7 introduces the `quant-data` entry point.
-6. Verify the hourly UTC trigger and manual dispatch use fixture mode by default. Check secret handling, job timeout and concurrency in the workflow.
+6. Verify the hourly UTC trigger and manual dispatch default to
+   `uv run python scripts/verify_r2_pipeline.py` under `fixtures/schedule/`.
+   Run the script with `--offline` for in-memory verification. Check that
+   `asset-data schedule run` rejects both test flags and requires staging
+   acceptance. Roll back the workflow and CLI together if needed.
 7. Keep only admitted rates in the first-edition schedule. Compare other market and crypto jobs against the old collector before migrating their schedules. Keep calendar calculations shared and internal.
 8. Use `asset-data schedule run --now <ISO-8601>` to execute eligible jobs. Store attempts, next retry, checkpoints and reports in R2. In Actions, show counts by status and the R2 report key in the run summary. Prove the workflow first with fixture jobs before connecting live sources in Task 4.
-9. Run `uv run pytest tests/unit/test_schedule_planner.py tests/unit/test_schedule_state.py tests/unit/test_cli.py`; all pass.
+9. Run `uv run pytest tests/unit/test_schedule_planner.py tests/unit/test_schedule_state.py tests/unit/test_cli.py tests/unit/test_verify_r2_pipeline.py`; all pass.
 10. Commit schedule changes only for the accepted feeds.
 
 ### Task 4: Collect US rates and test file ingestion with synthetic samples
@@ -738,3 +754,7 @@ Revised on 2027-01-01 to derive schema identity in Python. Test
 `tests/unit/test_parquet_layout.py` and `tests/unit/test_architecture.py`
 with `uv run pytest`. Check for eight hexadecimal digits on new file keys
 and a rejected append on a hash mismatch. Retain old objects for rollback.
+
+Revised on 2027-01-01 to keep sample responses and simulated clocks outside
+production. Review R2 commands in `cli/ingest.py` and `cli/schedule.py`.
+Keep PostgreSQL command names stable in `cli/legacy.py` until cutover.

@@ -1,5 +1,15 @@
 # Operations Runbook
 
+## Verify scheduled publication
+
+Run `uv run python scripts/verify_r2_pipeline.py --offline` in a checkout for an
+in-memory check. With staging credentials configured, omit `--offline` to publish
+recorded Treasury and FRED responses under `fixtures/schedule/` and read back
+both releases and the run report. A repeat should skip both targets.
+The printed `object_key` includes the staging prefix. Live runs write to
+`ops/runs/{run_id}/report.json` at the bucket root. The separate conditional
+write probe below checks whether the storage service rejects stale writers.
+
 ## Rehearse a historical migration
 
 Restore a PostgreSQL 16–18 dump into a disposable database and unpack the matching

@@ -28,12 +28,14 @@ in-memory store and makes no provider requests.
 ```bash
 uv sync --frozen
 uv run asset-data schedule preview --now 2026-07-01T21:30:00Z
-uv run asset-data schedule run --fixture --offline --now 2026-07-01T21:30:00Z
+uv run python scripts/verify_r2_pipeline.py --offline
 ```
 
-For a persistent staging run, configure the private bucket, remove `--offline`
-and keep `--fixture`. The fixture uses the `fixtures/schedule/` prefix. Repeat
-the command with the same time to see the scheduler skip the published target.
+For a persistent staging run, configure the private bucket and run
+`uv run python scripts/verify_r2_pipeline.py`. The script writes only under
+`fixtures/schedule/` and reads back the report and releases. Repeat the command
+to see both published targets skipped. The production command
+`uv run asset-data schedule run` uses live providers and the regular bucket paths.
 Save each dataset's release ID separately for reproducible downstream reads.
 The PostgreSQL commands below describe the legacy collector during migration.
 See [operations](docs/operations.md) for cutover and rollback and

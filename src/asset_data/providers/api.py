@@ -1,7 +1,7 @@
 """Capture every response, including failures and redirects, before retry or parsing."""
 
 from collections.abc import Callable, Generator
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any
 
 import httpx
@@ -9,10 +9,10 @@ import httpx
 from asset_data.domain import RawResponse
 from asset_data.metadata.providers import Provider
 from asset_data.providers.base import AuthenticationError, request_windows
-from asset_data.providers.fixtures import fixture_transport
 from asset_data.providers.http import ResilientHttpClient, VintageUnavailable
 from asset_data.providers.treasury import calendar_windows
 from asset_data.settings import Settings
+from asset_data.utils.clock import utc_now
 
 # Retain only documented non-secret parameters, even if redirected to a signed URL.
 _PUBLIC_PARAMETERS = {
@@ -49,7 +49,7 @@ def fetch_responses(
     archive: Callable[[bytes, datetime, dict[str, Any]], None],
     *,
     provider_symbol: str | None = None,
-    fixture_time: datetime | None = None,
+    clock: Callable[[], datetime] = utc_now,
     transport: httpx.BaseTransport | None = None,
 ) -> Generator[RawResponse]:
     endpoint = provider.endpoint_for(resource)
@@ -60,7 +60,7 @@ def fetch_responses(
         nonlocal captured_at
         url: httpx.URL = response.request.extensions["source_url"]
         body = response.read()
-        captured_at = fixture_time or datetime.now(UTC)
+        captured_at = clock()
         archive(
             body,
             captured_at,
@@ -79,9 +79,7 @@ def fetch_responses(
     client = ResilientHttpClient(
         timeout_seconds=settings.http_timeout_seconds,
         attempts=settings.max_http_attempts,
-        transport=fixture_transport(provider.provider_id, provider_symbol or resource, fixture_time)
-        if fixture_time
-        else transport,
+        transport=transport,
         on_response=capture,
     )
     try:
@@ -94,7 +92,7 @@ def fetch_responses(
             captured_at = None
             params = endpoint.parameters(resource, first, last)
             if provider.auth:
-                key = "fixture" if fixture_time else settings.fred_api_key
+                key = settings.fred_api_key
                 if not key:
                     raise AuthenticationError(f"{provider.auth.env} is required")
                 params["api_key"] = key

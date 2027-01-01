@@ -32,10 +32,10 @@ jobs:
           ASSET_DATA_R2_ACCESS_KEY_ID: ${{ secrets.ASSET_DATA_R2_ACCESS_KEY_ID }}
           ASSET_DATA_R2_SECRET_ACCESS_KEY: ${{ secrets.ASSET_DATA_R2_SECRET_ACCESS_KEY }}
           ASSET_DATA_R2_STAGING_ACCEPTED: ${{ vars.ASSET_DATA_R2_STAGING_ACCEPTED || 'false' }}
-          ASSET_DATA_FRED_API_KEY: ${{ secrets.ASSET_DATA_FRED_API_KEY }}
+          ASSET_DATA_FRED_API_KEY: ${{ vars.COLLECTION_MODE == 'live' && secrets.ASSET_DATA_FRED_API_KEY || '' }}
         run: |
           case "$COLLECTION_MODE" in
-            fixture) uv run --frozen asset-data schedule run --fixture --now 2026-07-01T21:30:00Z > schedule-report.json ;;
+            fixture) uv run --frozen python scripts/verify_r2_pipeline.py > schedule-report.json ;;
             live) uv run --frozen asset-data schedule run > schedule-report.json ;;
             *) echo "COLLECTION_MODE must be fixture or live" >&2; exit 1 ;;
           esac

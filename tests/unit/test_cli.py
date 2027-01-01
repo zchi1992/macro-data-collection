@@ -1,25 +1,30 @@
 import json
-from datetime import date
-from decimal import Decimal
 from shutil import copytree
 
 import pytest
+from sample_runner import SampleRunner
 from typer.testing import CliRunner
 
-from asset_data.cli.app import EXIT_CONFIG, _group_instruments, _registry, app
-from asset_data.pipeline.runtime import CollectionRunner
+from asset_data.cli.app import app
+from asset_data.cli.common import EXIT_CONFIG
+from asset_data.cli.legacy import _group_instruments, _registry
 from asset_data.release.catalog import ReleaseCatalog
 from asset_data.settings import Settings
 from asset_data.storage.object_store import MemoryObjectStore, S3ObjectStore
-from asset_data.storage.parquet import read_records
 
 runner = CliRunner()
+
+
+def test_help_distinguishes_r2_from_legacy_commands():
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "R2" in result.stdout and "Legacy PostgreSQL" in result.stdout
 
 
 def test_collection_defaults_to_available_sources(monkeypatch) -> None:
     groups = []
     monkeypatch.setattr(
-        "asset_data.cli.app._run_collection", lambda **kw: groups.append(kw["group"])
+        "asset_data.cli.legacy._run_collection", lambda **kw: groups.append(kw["group"])
     )
     for command in ("collect", "backfill"):
         result = runner.invoke(app, [command])
@@ -64,6 +69,18 @@ def test_schedule_preview_requires_no_credentials() -> None:
     }
 
 
+@pytest.mark.parametrize("command", ["run", "repair"])
+@pytest.mark.parametrize("flag", ["--fixture", "--offline"])
+def test_schedule_has_no_test_modes(command, flag, monkeypatch):
+    def unexpected_store(*args, **kwargs):
+        pytest.fail("Invalid flags must be rejected before accessing R2")
+
+    monkeypatch.setattr(S3ObjectStore, "from_settings", unexpected_store)
+    result = runner.invoke(app, ["schedule", command, flag, "--help"])
+    assert result.exit_code == 2
+    assert "No such option" in result.output
+
+
 def test_live_schedule_requires_staging_acceptance(monkeypatch) -> None:
     from asset_data.settings import get_settings
 
@@ -79,33 +96,41 @@ def test_schedule_preview_rejects_legacy_only_stream(monkeypatch, tmp_path) -> N
     config = copytree("config", tmp_path / "config")
     path = config / "schedules.yaml"
     path.write_text(path.read_text().replace("[SOFR]", "[EQ_US_SP500]"))
-    monkeypatch.setattr("asset_data.cli.app._settings", lambda: Settings(config_root=config))
+    monkeypatch.setattr(
+        "asset_data.cli.schedule.cli_settings", lambda: Settings(config_root=config)
+    )
     result = runner.invoke(app, ["schedule", "preview"])
     assert result.exit_code == EXIT_CONFIG
     assert "EQ_US_SP500" in result.stderr
 
 
-def test_offline_fixture_schedule_publishes_both_rates_datasets(monkeypatch) -> None:
+def test_schedule_run_passes_all_streams_and_reports_the_live_key(monkeypatch):
+    from asset_data.pipeline.state import ScheduleReport
+
+    settings = Settings(r2_staging_accepted=True, r2_bucket="staging")
     store = MemoryObjectStore()
-    monkeypatch.setattr("asset_data.storage.object_store.MemoryObjectStore", lambda: store)
-    command = ["schedule", "run", "--fixture", "--offline", "--now", "2026-07-01T21:30:00Z"]
-    result = runner.invoke(app, command)
-    assert result.exit_code == 0, result.output
+    monkeypatch.setattr("asset_data.cli.schedule.cli_settings", lambda: settings)
+    monkeypatch.setattr(S3ObjectStore, "from_settings", lambda settings: store)
+
+    def run(now, schedules, target, collector):
+        assert target is store and collector.store is store
+        assert collector.transport is None
+        assert {s.provider_id for s in schedules} == {"fred", "us_treasury", "ny_fed"}
+        return ScheduleReport(
+            run_id="test",
+            now=now,
+            report_key="ops/runs/test/report.json",
+            items=[],
+            counts={"published": 2, "failed": 1},
+            dataset_releases={},
+        )
+
+    monkeypatch.setattr("asset_data.cli.schedule.run_schedule", run)
+    result = runner.invoke(app, ["schedule", "run"])
+    assert result.exit_code == 10, result.output
     report = json.loads(result.stdout)
-    assert report["counts"] == {"published": 2}
-    assert set(report["dataset_releases"]) == {"us_treasury_par_yield_curve", "us_overnight_rates"}
-    assert {item["task_key"] for item in report["items"]} == {
-        "us_treasury/us_treasury_par_yield_curve/daily_treasury_yield_curve/2026-07-01",
-        "fred/us_overnight_rates/SOFR/2026-06-30",
-    }
-    funding = ReleaseCatalog(store).resolve("us_overnight_rates")
-    rows = [row for file in funding.files for row in read_records(store, file)]
-    assert [(row["provider_vintage_date"], row["rate_pct"]) for row in rows] == [
-        (date(2026, 7, 1), Decimal("3.50"))
-    ]
-    replay = runner.invoke(app, command)
-    assert replay.exit_code == 0, replay.output
-    assert json.loads(replay.stdout)["counts"] == {"skipped": 2}
+    assert report["bucket"] == "staging"
+    assert report["object_key"] == "ops/runs/test/report.json"
 
 
 @pytest.fixture
@@ -117,7 +142,7 @@ def staging(monkeypatch) -> MemoryObjectStore:
     monkeypatch.setattr(S3ObjectStore, "from_settings", lambda settings: store)
     monkeypatch.setattr(
         "asset_data.cli.ingest.CollectionRunner",
-        lambda store, settings: CollectionRunner(store, settings, fixture=True),
+        SampleRunner,
     )
     return store
 

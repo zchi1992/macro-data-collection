@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sample_runner import SampleRunner
 
 from asset_data.ingestion.runtime import ApiInput, CollectionRunner, IngestionFailed
 from asset_data.ingestion.sources import replay_source
@@ -20,7 +21,7 @@ NOW = datetime(2026, 7, 16, tzinfo=UTC)
     [("fred", "EQ_US_SP500"), ("coinbase", "CRYPTO_BTCUSD"), ("ecb", "FX_EURUSD")],
 )
 def test_out_of_scope_feeds_cannot_publish_rates(provider, instrument):
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     for dataset in ("us_overnight_rates", "us_treasury_par_yield_curve"):
         with pytest.raises(ValueError, match="version"):
             runner.ingest(dataset, [ApiInput(provider, instrument)], DAY, DAY, "missing", NOW)
@@ -38,7 +39,7 @@ def test_out_of_scope_feeds_cannot_publish_rates(provider, instrument):
 )
 def test_provider_fixture_is_archived_and_published(provider, instrument, dataset, target, count):
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     release = runner.ingest(dataset, [ApiInput(provider, instrument)], target, target, "one", NOW)
     assert release.outcomes[provider].status == "success"
     rows = [row for f in release.files for row in read_records(store, f)]
@@ -117,7 +118,7 @@ def test_redirect_replay_preserves_original_vintage_request_without_credentials(
 
 def test_replay_rejects_replaced_payload() -> None:
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     release = runner.ingest(
         "us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY, "swap", NOW
     )
@@ -157,7 +158,7 @@ def test_raw_manifest_failure_stops_parsing_and_publication() -> None:
                 raise OSError("archive unavailable")
             return super().put_if_absent(key, body, metadata=metadata)
 
-    runner = CollectionRunner(BrokenArchive(), Settings(), fixture=True)
+    runner = SampleRunner(BrokenArchive(), Settings())
     with pytest.raises(IngestionFailed) as failed:
         runner.ingest(
             "us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY, "fail", NOW
@@ -227,7 +228,7 @@ def test_api_quarantine_blocks_whole_file() -> None:
 
 
 def test_new_tenor_cannot_inherit_another_tenors_success() -> None:
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings(), treasury_file="treasury_yield_curve.xml")
     ten = ApiInput("us_treasury", "RATE_US_TSY_10Y")
     runner.ingest("us_treasury_par_yield_curve", [ten], DAY, DAY, "first", NOW)
     with pytest.raises(IngestionFailed):
@@ -294,8 +295,8 @@ def test_backdated_schedule_clock_cannot_backdate_a_live_capture() -> None:
 
 def test_same_task_reuses_winning_release_after_pointer_conflict(monkeypatch) -> None:
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
-    competitor = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
+    competitor = SampleRunner(store, Settings())
     args = ("us_overnight_rates", [ApiInput("ny_fed", "RATE_US_SOFR")], DAY, DAY)
     task = "ny_fed/us_overnight_rates/RATE_US_SOFR/2026-07-01"
     winner = []

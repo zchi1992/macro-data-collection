@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from sample_runner import SampleRunner
 
 from asset_data.ingestion.file_import import ImportMapping, import_file
 from asset_data.ingestion.runtime import ApiInput, CollectionRunner, FileInput, IngestionFailed
@@ -58,7 +59,7 @@ def test_only_explicit_source_publication_times_are_retained(tmp_path: Path) -> 
     from quant_data_client import QuantDataClient
 
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     path = tmp_path / "timestamp.csv"
     path.write_text(
         "Symbol,Date,Value,Unit,Published\n"
@@ -83,7 +84,7 @@ def test_only_explicit_source_publication_times_are_retained(tmp_path: Path) -> 
 
 @pytest.mark.parametrize("invalid", ["2026-07-01", "2026-07-01T08:30:00", "2026-07-03T00:00:00Z"])
 def test_unconfirmed_or_future_release_time_blocks_import(tmp_path: Path, invalid: str) -> None:
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     path = tmp_path / "invalid.csv"
     path.write_text(
         f"Symbol,Date,Value,Unit,Published\nSOFR.TEST,2026-07-01,1.2,percent,{invalid}\n"
@@ -97,7 +98,7 @@ def test_unconfirmed_or_future_release_time_blocks_import(tmp_path: Path, invali
 
 def test_partial_import_records_failed_source(tmp_path: Path) -> None:
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     path = tmp_path / "synthetic.csv"
     path.write_text("Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,1.2,percent\n")
     wind = FileInput(path, wind_mapping())
@@ -170,7 +171,7 @@ def test_shipped_wind_template_requires_export_permission(tmp_path: Path) -> Non
 
 
 def test_export_replays_from_archived_bytes_with_original_mapping(tmp_path: Path) -> None:
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     path = tmp_path / "data.csv"
     path.write_text("Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,1.2,percent\n")
     mapping = wind_mapping()
@@ -198,7 +199,7 @@ def test_export_replays_from_archived_bytes_with_original_mapping(tmp_path: Path
     ],
 )
 def test_invalid_wind_dimensions_block_every_row(tmp_path: Path, broken: str) -> None:
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     path = tmp_path / "incompatible.csv"
     path.write_text("Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,1.2,percent\n" + broken)
     with pytest.raises(IngestionFailed) as failure:
@@ -209,7 +210,7 @@ def test_invalid_wind_dimensions_block_every_row(tmp_path: Path, broken: str) ->
 
 
 def test_null_export_value_is_retained_only_in_raw_and_missing_ranges(tmp_path: Path) -> None:
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     path = tmp_path / "missing.csv"
     path.write_text(
         "Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,1.2,percent\nSOFR.TEST,2026-07-02,,percent\n"
@@ -228,7 +229,7 @@ def test_null_export_value_is_retained_only_in_raw_and_missing_ranges(tmp_path: 
 
 
 def test_identical_wind_data_after_failed_import_publishes_recovered_status(tmp_path: Path) -> None:
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     path = tmp_path / "recovery.csv"
     contents = "Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,1.2,percent\n"
     wind = FileInput(path, wind_mapping())
@@ -245,7 +246,7 @@ def test_identical_wind_data_after_failed_import_publishes_recovered_status(tmp_
 
 def test_rejected_backfill_cannot_affect_peers_or_hide_its_failure(tmp_path: Path) -> None:
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     path = tmp_path / "replay.csv"
     path.write_text("Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,7.0,percent\n")
     source = FileInput(path, wind_mapping())
@@ -263,7 +264,7 @@ def test_rejected_backfill_cannot_affect_peers_or_hide_its_failure(tmp_path: Pat
 
 def test_historical_replay_compares_the_preceding_capture(tmp_path: Path) -> None:
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     path = tmp_path / "replay.csv"
     source = FileInput(path, wind_mapping())
     # Process snapshots out of order. Then the price moves away and returns.
@@ -289,7 +290,7 @@ def test_late_change_restores_the_next_deduplicated_capture(tmp_path: Path) -> N
     from quant_data_client import QuantDataClient
 
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     path = tmp_path / "overlap.csv"
     for offset, value in [(0, "1.20"), (2, "1.20"), (3, "1.20"), (1, "1.10")]:
         path.write_text(f"Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,{value},percent\n")
@@ -323,8 +324,8 @@ def test_late_change_restores_the_next_deduplicated_capture(tmp_path: Path) -> N
 
 def test_repeat_between_late_writer_read_and_publish_forces_rebase(tmp_path, monkeypatch):
     store = MemoryObjectStore()
-    late = CollectionRunner(store, Settings(), fixture=True)
-    repeat = CollectionRunner(store, Settings(), fixture=True)
+    late = SampleRunner(store, Settings())
+    repeat = SampleRunner(store, Settings())
     path = tmp_path / "first.csv"
     path.write_text("Symbol,Date,Value,Unit\nSOFR.TEST,2026-07-01,1.20,percent\n")
     unchanged = FileInput(path, wind_mapping())
@@ -358,7 +359,7 @@ def test_repeat_between_late_writer_read_and_publish_forces_rebase(tmp_path, mon
 
 
 def test_file_column_must_match_the_admitted_source(tmp_path: Path) -> None:
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     path = tmp_path / "mismatch.csv"
     path.write_text("Symbol,Date,Other,Unit\nSOFR.TEST,2026-07-01,1.2,percent\n")
     mapping = wind_mapping()

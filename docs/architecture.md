@@ -58,6 +58,10 @@ flowchart TD
 
 ## Code Map
 
+The CLI entry point in `cli/app.py` registers command groups. Review
+`cli/ingest.py` and `cli/schedule.py` for R2, and `cli/legacy.py` for PostgreSQL.
+Shared argument parsing, settings and exit codes live in `cli/common.py`.
+
 For R2 review, follow `metadata/providers.py` → `pipeline/planner.py` →
 `pipeline/runtime.py` → `pipeline/sources.py` → `providers/api.py`.
 The HTTP hook saves bytes through `release/archive.py`. The parsers in
@@ -117,6 +121,10 @@ derived measure pipeline remain future work.
   Providers define resources and requests, schedules define when to collect,
   datasets define schemas, and mappings link source fields to output fields.
   Keep parsing and transformation logic in code and display text in documentation.
+- **Test isolation.** Keep test modes and sample data out of production commands
+  and workflows. Inject external dependencies through stable interfaces. Assemble
+  test doubles in tests or dedicated verification tools and isolate their writes
+  from production data.
 - **Observation identity.** Each standardized dataset declares a `business_key`.
   For a Treasury curve, the date and tenor identify one observation. Multiple
   providers and revisions can share that key. The reader returns one eligible

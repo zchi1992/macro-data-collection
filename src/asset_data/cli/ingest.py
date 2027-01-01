@@ -15,7 +15,7 @@ ingest_app = typer.Typer(no_args_is_help=True, help="Publish reviewed inputs to 
 
 
 def register_ingestion(app: typer.Typer) -> None:
-    app.add_typer(ingest_app, name="ingest")
+    app.add_typer(ingest_app, name="ingest", rich_help_panel="R2")
 
 
 def _run(source: ApiInput | ResourceInput, start: date, end: date) -> None:

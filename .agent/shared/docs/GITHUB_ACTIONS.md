@@ -6,7 +6,7 @@ This file combines shared bot PR guidance with the workflows installed in this r
 | --- | --- | --- | --- |
 | [CI](../../../.github/workflows/ci.yml) | Push and pull request | Python 3.13 and PostgreSQL 18. Check frozen dependencies, the lockfile, workflow YAML, Markdown links and template parity. Run Ruff, Pyright, the database upgrade, registry sync and pytest. | Read-only repository token and disposable test database |
 | [Bot PR](../../../.github/workflows/bot-pull-request.yml) | Manual dispatch on `main` | Open or locate a pull request from a same-repository `agent/` branch to `main`. | Repository-scoped GitHub App token |
-| [Staging collection](../../../.github/workflows/collect-data.yml) | Hourly UTC and manual dispatch | Run the scheduler on Treasury and FRED fixtures by default. Live mode executes due jobs. One publisher runs at a time with a 25-minute timeout. | Read-only repository token, staging bucket writer, live FRED key |
+| [Staging collection](../../../.github/workflows/collect-data.yml) | Hourly UTC and manual dispatch | Run the isolated R2 verification script by default. Only live mode runs the production CLI. One publisher runs at a time with a 25-minute timeout. | Read-only repository token, staging bucket writer, live FRED key |
 
 The bot workflow comes from [coding-agent-configs/templates/github/bot-pull-request.yml](https://github.com/zchi1992/coding-agent-configs/blob/main/templates/github/bot-pull-request.yml). CI compares it with the [installed reference copy](../templates/github/bot-pull-request.yml). CI also compares the [repository PR template](../../../.github/PULL_REQUEST_TEMPLATE.md) with its [shared copy](../templates/github/PULL_REQUEST.md). Templates under `.agent/shared/templates/` are inert.
 
@@ -30,14 +30,16 @@ the stable task key in the published release history and repairs the checkpoint.
 For a deliberate catalog rollback, pause publishers and retain both the old
 head ID and the verified ancestor ID. After restoring the pointer, run
 `uv run asset-data schedule repair --dataset DATASET --from-release OLD_HEAD --restored-release RESTORED_HEAD`
-with the same bucket credentials and fixture flag as the original run. This
+for live data. For sample data, use
+`uv run python scripts/verify_r2_pipeline.py repair` with the same three options.
+Each command uses the original bucket credentials and its own key space. This
 compares both manifest histories and requeues precisely the missing targets.
 Repeat the repair if interrupted and resume scheduling after it finishes.
 Replays run in the configured catch-up batch size even when the lost range
 extends beyond the ordinary overlap.
 
 Run the same check from a checkout with
-`uv run asset-data schedule run --fixture --now 2026-07-01T21:30:00Z`. Add
+`uv run python scripts/verify_r2_pipeline.py`. Add
 `--offline` to run against a new in-memory store. Preview uses local configuration
 and optional `--state` JSON with a `streams` mapping keyed by
 `provider_id/dataset_id/resource_id`. Each value is the object from its

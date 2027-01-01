@@ -54,7 +54,7 @@ packages = ["src/asset_data", "src/asset_data_client", "src/quant_data_client"]
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers --strict-config"
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 markers = [
   "integration: requires Docker and PostgreSQL",
   "network: opt-in live source verification",

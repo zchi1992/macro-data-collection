@@ -3,8 +3,9 @@ from shutil import copytree
 
 import pytest
 import yaml
+from sample_runner import SampleRunner
 
-from asset_data.ingestion.runtime import ApiInput, CollectionRunner
+from asset_data.ingestion.runtime import ApiInput
 from asset_data.metadata import registry as dataset_registry
 from asset_data.metadata.registry import DatasetRegistry
 from asset_data.settings import Settings
@@ -75,7 +76,7 @@ def test_invalid_definitions_are_rejected(tmp_path, bad):
 
 def test_independent_physical_datasets_and_pinned_schemas():
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     ids = {}
     hashes = set()
     for name, provider, instrument, measure in [
@@ -104,7 +105,7 @@ def test_independent_physical_datasets_and_pinned_schemas():
 
 
 def test_mixed_contract_versions_never_share_a_release():
-    runner = CollectionRunner(MemoryObjectStore(), Settings(), fixture=True)
+    runner = SampleRunner(MemoryObjectStore(), Settings())
     runner.registry.mapping_for("RATE_US_SOFR", "fred").transform_json["version"] = 3
     feeds = [ApiInput(provider, "RATE_US_SOFR") for provider in ["fred", "ny_fed"]]
     with pytest.raises(ValueError, match="version"):
@@ -153,7 +154,7 @@ def test_loader_rejects_absent_fields_section(tmp_path):
 
 def test_new_structure_cannot_reuse_published_version(tmp_path):
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     feeds = [ApiInput("ny_fed", "RATE_US_SOFR")]
     first = runner.ingest(FUNDING, feeds, DAY, DAY, "first", NOW)
     root = tmp_path / "config"
@@ -162,7 +163,7 @@ def test_new_structure_cannot_reuse_published_version(tmp_path):
     doc = yaml.safe_load(path.read_text())
     doc["us"][FUNDING]["business_key"] = ["observation_date"]
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
-    changed = CollectionRunner(store, Settings(config_root=root), fixture=True)
+    changed = SampleRunner(store, Settings(config_root=root))
     with pytest.raises(ValueError, match="schema changed"):
         changed.ingest(FUNDING, feeds, DAY, DAY, "change", NOW.replace(hour=1))
     assert runner.catalog.resolve(FUNDING).release_id == first.release_id
@@ -242,7 +243,7 @@ def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path, mo
     path.write_text(yaml.safe_dump(definitions))
     with monkeypatch.context() as patch:
         patch.setattr(dataset_registry, "_RATES_FORMAT_VERSION", 1)
-        legacy = CollectionRunner(MemoryObjectStore(), Settings(config_root=root), fixture=True)
+        legacy = SampleRunner(MemoryObjectStore(), Settings(config_root=root))
     for feed in legacy.registry.mappings:
         if feed.transform_json["dataset_id"] == CURVE:
             feed.transform_json = {
@@ -280,7 +281,7 @@ def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path, mo
     assert frame[["curve_id", "provider", "provider_code", "unit"]].values.tolist() == [
         ["US_TREASURY_PAR", "us_treasury", "BC_10YEAR", "percent"]
     ]
-    current = CollectionRunner(legacy.store, Settings(), fixture=True)
+    current = SampleRunner(legacy.store, Settings())
     with pytest.raises(ValueError, match="isolated prefix"):
         current.ingest(CURVE, feeds, DAY, DAY, "new", NOW)
     assert current.catalog.resolve(CURVE).release_id == release.release_id

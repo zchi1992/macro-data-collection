@@ -1,8 +1,9 @@
 """Collect and replay inputs through the same offline parsers."""
 
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -51,11 +52,10 @@ def read_source(
     providers: dict[str, Provider],
     start: date,
     end: date,
-    now: datetime,
     dataset_id: str,
     contract_version: int,
     *,
-    fixture: bool = False,
+    clock: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
 ) -> SourceRecords:
     registry_version = registry.version
@@ -75,7 +75,7 @@ def read_source(
     if isinstance(source, FileInput):
         evidence.parser_version = wind.PARSER_VERSION
         raw = import_file(source.path, source.mapping, evidence.run_id)
-        captured = now if fixture else datetime.now(UTC)
+        captured = clock()
         archive(
             raw.content,
             captured,
@@ -108,7 +108,7 @@ def read_source(
         end,
         archive,
         provider_symbol=mappings[0].provider_symbol if isinstance(source, ApiInput) else None,
-        fixture_time=now if fixture else None,
+        clock=clock,
         transport=transport,
     )
     with closing(responses):

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -32,6 +32,7 @@ from asset_data.settings import Settings
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
 from asset_data.storage.parquet import read_source_records, write_partitions
 from asset_data.storage.writes import write_immutable
+from asset_data.utils.clock import utc_now
 from asset_data.validate.batch import BatchQualityError, quality_findings, validate_batch
 from asset_data.validate.checks import QualityEngine, load_quality_rules
 
@@ -54,7 +55,7 @@ class CollectionRunner:
         store: ObjectStore,
         settings: Settings,
         *,
-        fixture: bool = False,
+        clock: Callable[[], datetime] = utc_now,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.store = store
@@ -66,7 +67,7 @@ class CollectionRunner:
         self.quality = QualityEngine(
             load_quality_rules(settings.config_root / "quality_rules.yaml")
         )
-        self.fixture = fixture
+        self.clock = clock
         self.transport = transport
         self._cycle_success: set[str] = set()
         self._cycle_failed: dict[str, tuple[str, datetime]] = {}
@@ -184,7 +185,6 @@ class CollectionRunner:
         key_segment(run_id)
         if start > end or now.utcoffset() is None:
             raise ValueError("An ordered date range and timezone-aware ingestion time are required")
-        now = now.astimezone(UTC)
         if not sources or len({s.provider_id for s in sources}) != len(sources):
             raise ValueError("Provide one input per participating source")
         contract = self._contract(dataset_id, sources)
@@ -217,7 +217,7 @@ class CollectionRunner:
                 instrument_id=source.instrument_id if isinstance(source, ApiInput) else None,
                 instruments=ids,
                 run_id=run_id,
-                attempted_at=(now if self.fixture else datetime.now(UTC)).isoformat(),
+                attempted_at=self.clock().isoformat(),
                 rows_received=0,
                 rows_inserted=0,
                 contract_version=contract.version,
@@ -235,10 +235,9 @@ class CollectionRunner:
                     self.providers,
                     start,
                     end,
-                    now,
                     dataset_id,
                     contract.version,
-                    fixture=self.fixture,
+                    clock=self.clock,
                     transport=self.transport,
                 )
                 details["rows_received"] = len(records) + len(missing)
@@ -371,7 +370,7 @@ class CollectionRunner:
                 task_key=task_key,
                 report_key=report_key,
                 outcomes=combined,
-                created_at=now if self.fixture else datetime.now(UTC),
+                created_at=self.clock(),
             )
             try:
                 self.catalog.publish(dataset_id, release, expected_etag=etag)

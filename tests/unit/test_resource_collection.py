@@ -8,6 +8,7 @@ from shutil import copytree
 import httpx
 import pytest
 import yaml
+from sample_runner import SampleRunner
 
 from asset_data.metadata.providers import load_providers
 from asset_data.metadata.registry import CURVE, FUNDING
@@ -91,7 +92,7 @@ def test_fred_endpoint_uses_yaml_and_selects_one_resource_at_a_time(tmp_path):
 
 def test_resource_manifest_uses_fred_series_and_replays_from_pinned_mapping():
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     day = date(2026, 6, 30)
     release = runner.ingest(FUNDING, [ResourceInput("fred", "SOFR")], day, day, "run", NOW)
     [manifest] = release.outcomes["fred"].raw_manifests

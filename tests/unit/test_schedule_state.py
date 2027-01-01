@@ -4,6 +4,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sample_runner import SampleRunner
 
 from asset_data.orchestration.planner import DatasetSchedule, PlannedJob
 from asset_data.orchestration.state import Checkpoints
@@ -46,7 +47,7 @@ def test_pipeline_uses_independent_rates_checkpoints() -> None:
 
 def test_last_failed_source_appears_in_cycle_release() -> None:
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(), fixture=True)
+    runner = SampleRunner(store, Settings())
     dataset = "us_overnight_rates"
     ny_fed = DatasetSchedule(
         provider_id="ny_fed", dataset_id=dataset, resource_id="reference_rates"
