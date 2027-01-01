@@ -53,7 +53,6 @@ class SourceMapping(BaseModel):
 
 
 class DatasetMapping(BaseModel, extra="forbid"):
-    version: int = Field(strict=True, ge=1)
     sources: dict[Name, SourceMapping] = Field(min_length=1)
 
 
@@ -68,7 +67,7 @@ def iter_sources(
                 raise ValueError(f"Duplicate mapping for {name} in {path}")
             seen.add(name)
             entry = DatasetMapping.model_validate(spec)
-            definition = registry.get_dataset(name, entry.version)
+            definition = registry.get_dataset(name)
             if registry.group(name)[0] != path.stem:
                 raise ValueError(f"Mapping category does not match {name} in {path}")
             for provider, source in entry.sources.items():

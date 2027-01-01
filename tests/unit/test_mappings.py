@@ -86,7 +86,7 @@ def test_unknown_or_ambiguous_mappings_fail_closed(root, bad):
     sources = data[CURVE]["sources"]
     feed = sources["us_treasury"]
     if bad == "version":
-        data[CURVE]["version"] = 9
+        data[CURVE]["version"] = 2
     elif bad == "field":
         feed["fields"] = {"typo": "NEW_DATE"}
     elif bad == "unit":

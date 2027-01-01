@@ -6,10 +6,10 @@
 
 ### United States
 
-| Dataset | Dataset ID | Version | Update frequency |
+| Dataset | Dataset ID | Schema ID | Update frequency |
 |---|---|---|---|
-| [Treasury par yield curve](#treasury-par-yield-curve) | `us_treasury_par_yield_curve` | 2 | daily |
-| [Overnight funding rates](#overnight-funding-rates) | `us_overnight_rates` | 2 | daily |
+| [Treasury par yield curve](#treasury-par-yield-curve) | `us_treasury_par_yield_curve` | `1e0a6cad` | daily |
+| [Overnight funding rates](#overnight-funding-rates) | `us_overnight_rates` | `597688cb` | daily |
 
 #### Treasury par yield curve
 
@@ -68,10 +68,14 @@ Both datasets follow business calendars. Holidays can leave gaps.
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `dataset_id` | string | Yes | Identifier from the US rates table. |
-| `version` | integer | No | Require this definition version. A mismatch raises an error. |
+| `version` | integer | No | Check the legacy rates format (1 or 2). A mismatch raises an error. |
 | `start` | date | No | First observation date, inclusive. |
 | `end` | date | No | Last observation date, inclusive. |
 | `vintage` | date | No | Use only revisions known by the end of this UTC day. Omit for the latest usable revision in the release. |
+
+Use `describe_dataset(dataset_id)` to inspect the full `schema_hash` and the
+eight-character `schema_id` of the selected release. Only the full hash
+identifies the resolved schema for compatibility checks.
 
 ## Python example
 

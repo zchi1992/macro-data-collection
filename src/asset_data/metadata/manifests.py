@@ -39,6 +39,10 @@ class DatasetRelease(BaseModel):
     dataset_id: str
     release_id: str
     contract_version: int = Field(default=1, gt=0)
+    # Pre-hash manifests pin only the definition and numeric format.
+    schema_hash: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda v: v is None
+    )
     parent_release_id: str | None = None
     files: list[ParquetFile]
     # Captures initially equal to the preceding fact, retained for late revisions.

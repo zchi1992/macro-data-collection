@@ -53,7 +53,7 @@ from asset_data.storage.object_store import (
     WriteConflict,
     key_segment,
 )
-from asset_data.storage.parquet import read_source_records, write_partitions
+from asset_data.storage.parquet import read_source_records, schema_binding_key, write_partitions
 from asset_data.storage.writes import write_immutable
 from asset_data.validate.contracts import PUBLISHABLE, validate_record
 from quant_data_client import QuantDataClient
@@ -364,8 +364,13 @@ def _standard_files(connection, scope: RatesScope, registry, refs, store, report
                 row_id = row[next(iter(table.primary_key)).name]
                 report.discrepancies.append(f"Contract rejected {table.fullname}/{row_id}")
         buffer = MemoryObjectStore()
+        if records and not files and (verify_only or not report.exit_code):
+            key = schema_binding_key(contract)
+            _transfer(store, key, contract.schema_hash.encode(), report, verify_only)
         for part in write_partitions(buffer, contract, records):
-            _transfer(store, part.key, buffer.get(part.key).body, report, verify_only)
+            # Still count local candidates for diagnostics if the archive or ID check failed.
+            if not report.exit_code or verify_only:
+                _transfer(store, part.key, buffer.get(part.key).body, report, verify_only)
             files.append(part)
             for row in read_source_records(buffer, part):
                 staged_keys.add(tuple(row[name] for name in contract.source_key))
@@ -712,6 +717,7 @@ def migrate(
                 dataset_id=dataset_id,
                 release_id=release_id,
                 contract_snapshot=scope.definition,
+                schema_hash=scope.definition.schema_hash,
                 contract_version=scope.definition.version,
                 files=files,
                 source_runs=runs,

@@ -40,7 +40,8 @@ priorities to eligible observations. In v2, inspect each measure's unit with
 period stays missing. A pinned client's `get_freshness()` evaluates age at release
 creation. A client following latest evaluates age at query time.
 
-The optional `version` argument checks the definition attached to a release.
+The optional `version` argument checks the legacy rates format. Use
+`describe_dataset(dataset_id)["schema_hash"]` to compare resolved schemas.
 Choose the release with `release_id` when constructing the client. A mismatch
 raises an error. A release must include a definition and pinned source mappings.
 Keep older generic staging prefixes paired with their previous client version.

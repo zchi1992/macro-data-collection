@@ -1,5 +1,4 @@
 us_treasury_par_yield_curve:
-  version: 2
   sources:
     us_treasury:
       resource: daily_treasury_yield_curve
@@ -16,7 +15,6 @@ us_treasury_par_yield_curve:
           BC_30YEAR: {tenor: 30Y}
 
 us_overnight_rates:
-  version: 2
   sources:
     ny_fed:
       resource: reference_rates

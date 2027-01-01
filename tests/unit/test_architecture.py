@@ -5,6 +5,7 @@ import pytest
 import yaml
 
 from asset_data.ingestion.runtime import ApiInput, CollectionRunner
+from asset_data.metadata import registry as dataset_registry
 from asset_data.metadata.registry import DatasetRegistry
 from asset_data.settings import Settings
 from asset_data.storage.object_store import MemoryObjectStore
@@ -43,7 +44,7 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
             registry.get_dataset(name, version)
 
 
-@pytest.mark.parametrize("bad", ["typo", "duplicate", "key", "category", "region"])
+@pytest.mark.parametrize("bad", ["typo", "duplicate", "key", "category", "region", "version"])
 def test_invalid_definitions_are_rejected(tmp_path, bad):
     copytree("config", tmp_path / "config")
     root = tmp_path / "config"
@@ -60,33 +61,29 @@ def test_invalid_definitions_are_rejected(tmp_path, bad):
         path = path.rename(path.with_name("typo.yaml"))
     if bad == "region":
         doc["typo"] = doc.pop("us")
+    if bad == "version":
+        doc["us"][FUNDING]["version"] = 2
     path.write_text(yaml.safe_dump(doc))
     with pytest.raises(ValueError):
         DatasetRegistry(root).get_dataset(FUNDING, 2)
 
 
-def test_independent_physical_datasets_and_pinned_versions(tmp_path):
-    root = tmp_path / "config"
-    copytree("config", root)
-    path = root / "datasets/rates.yaml"
-    doc = yaml.safe_load(path.read_text())
-    doc["us"][FUNDING]["version"] = 3
-    path.write_text(yaml.safe_dump(doc, sort_keys=False))
-    ref = root / "mappings/rates.yaml"
-    mappings = yaml.safe_load(ref.read_text())
-    mappings[FUNDING]["version"] = 3
-    ref.write_text(yaml.safe_dump(mappings))
+def test_independent_physical_datasets_and_pinned_schemas():
     store = MemoryObjectStore()
-    runner = CollectionRunner(store, Settings(config_root=root), fixture=True)
+    runner = CollectionRunner(store, Settings(), fixture=True)
     ids = {}
-    for name, provider, instrument, version, measure in [
-        (FUNDING, "ny_fed", "RATE_US_SOFR", 3, "rate_pct"),
-        (CURVE, "us_treasury", "RATE_US_TSY_10Y", 2, "yield_pct"),
+    hashes = set()
+    for name, provider, instrument, measure in [
+        (FUNDING, "ny_fed", "RATE_US_SOFR", "rate_pct"),
+        (CURVE, "us_treasury", "RATE_US_TSY_10Y", "yield_pct"),
     ]:
         release = runner.ingest(name, [ApiInput(provider, instrument)], DAY, DAY, name, NOW)
         ids[name] = release.release_id
-        assert release.contract_version == release.outcomes[provider].contract_version == version
-        assert release.files[0].key.startswith(f"standard/{name}/schema=v{version}/")
+        assert release.contract_version == release.outcomes[provider].contract_version == 2
+        digest = runner.catalog.resolve(name).schema_hash
+        assert len(digest) == 64 and digest == release.contract_snapshot.schema_hash
+        hashes.add(digest)
+        assert release.files[0].key.startswith(f"standard/{name}/schema={digest[:8]}/")
         row = read_records(store, release.files[0])[0]
         assert row[measure] > 0
         assert {"curve_id", "provider", "provider_code", "unit"}.isdisjoint(row)
@@ -94,9 +91,10 @@ def test_independent_physical_datasets_and_pinned_versions(tmp_path):
         assert not {"value", "provider_id", "provider_symbol", "quality_status"} & row.keys()
         client = QuantDataClient(store, release_id=release.release_id)
         assert client.list_datasets() == [name]
-        assert client.describe_dataset(name)["contract_version"] == version
+        assert client.describe_dataset(name)["schema_id"] == digest[:8]
         assert client.get_dataset(name)[measure].tolist() == [row[measure]]
     assert ids[CURVE] != ids[FUNDING]
+    assert len(hashes) == 2
     assert set(QuantDataClient(store).list_datasets()) == set(ids)
 
 
@@ -143,7 +141,7 @@ def test_loader_rejects_absent_fields_section(tmp_path):
     root = tmp_path / "config"
     copytree("config", root)
     path = root / "datasets/rates.yaml"
-    path.write_text("us:\n  incomplete:\n    version: 1\n")
+    path.write_text("us:\n  incomplete:\n    name: Incomplete\n")
     with pytest.raises(ValueError, match="fields"):
         DatasetRegistry(root)
 
@@ -160,7 +158,7 @@ def test_new_structure_cannot_reuse_published_version(tmp_path):
     doc["us"][FUNDING]["business_key"] = ["observation_date"]
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
     changed = CollectionRunner(store, Settings(config_root=root), fixture=True)
-    with pytest.raises(ValueError, match="new version"):
+    with pytest.raises(ValueError, match="schema changed"):
         changed.ingest(FUNDING, feeds, DAY, DAY, "change", NOW.replace(hour=1))
     assert runner.catalog.resolve(FUNDING).release_id == first.release_id
 
@@ -222,7 +220,7 @@ def test_older_v1_snapshots_with_prose_are_readable():
     assert "description" not in release.model_dump_json()
 
 
-def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path):
+def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path, monkeypatch):
     from decimal import Decimal
 
     from asset_data.metadata.manifests import DatasetRelease
@@ -234,15 +232,12 @@ def test_v2_reader_replays_v1_columns_and_rejects_mixed_publication(tmp_path):
     path = root / "datasets/rates.yaml"
     definitions = yaml.safe_load(path.read_text())
     curve = definitions["us"][CURVE]
-    curve["version"] = 1
     for name in ("provider", "provider_code", "unit", "curve_id"):
         curve["fields"][name] = {"type": "string"}
     path.write_text(yaml.safe_dump(definitions))
-    mapping = root / "mappings/rates.yaml"
-    sources = yaml.safe_load(mapping.read_text())
-    sources[CURVE]["version"] = 1
-    mapping.write_text(yaml.safe_dump(sources))
-    legacy = CollectionRunner(MemoryObjectStore(), Settings(config_root=root), fixture=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(dataset_registry, "_RATES_FORMAT_VERSION", 1)
+        legacy = CollectionRunner(MemoryObjectStore(), Settings(config_root=root), fixture=True)
     for feed in legacy.registry.mappings:
         if feed.transform_json["dataset_id"] == CURVE:
             feed.transform_json = {

@@ -87,6 +87,8 @@ class QuantDataClient:
         definition = self.catalog.contract(release)
         return {
             **definition.model_dump(),
+            "schema_hash": definition.schema_hash,
+            "schema_id": definition.schema_id,
             "release_id": release.release_id,
             "contract_version": release.contract_version,
         }

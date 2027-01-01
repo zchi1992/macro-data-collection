@@ -1,11 +1,16 @@
 """Definitions shared by the publisher and the read-only client."""
 
+import json
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from asset_data.settings import get_settings
+
+# Early rates snapshots spelled out the calendar alongside the observation frequency.
+_LEGACY_DAILY_LABELS = {"Daily on Treasury business days", "Daily on New York Fed publication days"}
 
 
 class FieldSpec(BaseModel):
@@ -41,6 +46,24 @@ class DatasetDefinition(BaseModel):
     fields: dict[str, FieldSpec]
     partition: PartitionPolicy = Field(default_factory=PartitionPolicy)
     config_root: Path = Field(default_factory=lambda: default_config_root(), exclude=True)
+
+    @property
+    def schema_hash(self) -> str:
+        """Hash the resolved public schema independently of YAML and file layout."""
+        schema = {
+            "business_key": self.business_key,
+            "frequency": "daily" if self.frequency in _LEGACY_DAILY_LABELS else self.frequency,
+            "fields": {
+                name: {"type": field.type, "nullable": field.nullable, "unit": field.unit}
+                for name, field in self.fields.items()
+            },
+        }
+        payload = json.dumps(schema, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return sha256(payload.encode("utf-8")).hexdigest()
+
+    @property
+    def schema_id(self) -> str:
+        return self.schema_hash[:8]
 
     @property
     def source_key(self) -> list[str]:

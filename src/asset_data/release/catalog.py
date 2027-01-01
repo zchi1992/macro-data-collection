@@ -13,7 +13,7 @@ from asset_data.metadata.references import SourceReferences, load_references
 from asset_data.metadata.registry import DatasetRegistry
 from asset_data.release.references import pin_references, read_references
 from asset_data.storage.object_store import ObjectStore, WriteConflict, key_segment
-from asset_data.storage.parquet import read_source_records, verify_file
+from asset_data.storage.parquet import bind_schema, read_source_records, verify_file
 from asset_data.storage.writes import write_if_unchanged, write_immutable
 
 _capture_index = TypeAdapter(list[CaptureFile])
@@ -56,6 +56,13 @@ class ReleaseReader:
             raise ValueError("Release identity differs from its manifest key")
         if pointer and pointer.schema_version != release.contract_version:
             raise ValueError("Latest pointer contains an inconsistent schema version")
+        if release.schema_hash is not None:
+            self.contract(release)
+        elif any(
+            not file.key.startswith(f"standard/{dataset_id}/schema=v{release.contract_version}/")
+            for file in [*release.files, *release.repeated_files]
+        ):
+            raise ValueError("Missing schema hash on a release with hashed file keys")
         return release
 
     def contract(self, release: DatasetRelease) -> DatasetDefinition:
@@ -67,6 +74,8 @@ class ReleaseReader:
             release.contract_version,
         ):
             raise ValueError("Contract snapshot identity differs from release")
+        if release.schema_hash is not None and release.schema_hash != snapshot.schema_hash:
+            raise ValueError("Manifest schema hash differs from the pinned definition")
         return snapshot
 
     def references(self, release: DatasetRelease) -> SourceReferences:
@@ -133,6 +142,10 @@ class ReleaseCatalog(ReleaseReader):
             release.contract_snapshot = approved
         elif release.contract_snapshot.model_dump() != approved.model_dump():
             raise ValueError("Contract snapshot differs from the admitted contract")
+        if release.schema_hash is None:
+            release.schema_hash = approved.schema_hash
+        elif release.schema_hash != approved.schema_hash:
+            raise ValueError("Manifest schema hash differs from the admitted definition")
         if release.registry_key is None:
             references = load_references(self.datasets.root)
             release.registry_key = pin_references(self.store, references)
@@ -166,6 +179,7 @@ class ReleaseCatalog(ReleaseReader):
         self._verify_release(release)
         if parent is not None:
             self._verify_history(self.resolve(dataset_id, parent), release)
+        bind_schema(self.store, approved)
         manifest = release.model_dump_json().encode()
         write_immutable(self.store, key, manifest)
         if self.store.get(key).body != manifest:
@@ -205,15 +219,8 @@ class ReleaseCatalog(ReleaseReader):
         old, new = self.contract(parent), self.contract(release)
         if old.version != new.version:
             raise ValueError("Migrate history into an isolated prefix before changing version")
-        if (
-            old.business_key != new.business_key
-            or old.storage_fields.keys() != new.storage_fields.keys()
-        ):
-            raise ValueError("Dataset structure changed without a new version")
-        for name, field in old.storage_fields.items():
-            other = new.storage_fields[name]
-            if (field.type, field.nullable, field.unit) != (other.type, other.nullable, other.unit):
-                raise ValueError("Dataset structure changed without a new version")
+        if old.schema_hash != new.schema_hash:
+            raise ValueError("Dataset schema changed. Migrate history into an isolated prefix.")
         prior_keys = {file.key for file in parent.files}
         current_keys = {file.key for file in release.files}
         retired = prior_keys - current_keys

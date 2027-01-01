@@ -53,10 +53,10 @@ availability timestamps, missing values and revision rules against the source de
 | Finding | Decision |
 |---|---|
 | A new instrument fits the model and follows the same rules | Add the corresponding domain reference data and reuse the contract. |
-| Another provider reports the same measure on a compatible basis | Map the provider code to the existing instrument and record the dataset ID and definition version. |
-| A source corrects a value without changing its definition | Keep the definition version and append a data revision. An identical repeat preserves the first known availability. |
-| A source adds an optional field | Keep it in the raw archive. Increment the definition version if the field enters the published dataset. |
-| The business key, unit or time meaning differs | Review whether a different mapping, definition version or separate dataset is required. |
+| Another provider reports the same measure on a compatible basis | Map the provider code to the existing instrument under the same dataset ID. |
+| A source corrects a value without changing its definition | Append a data revision under the same schema. An identical repeat preserves the first known availability. |
+| A source adds an optional field | Keep it in the raw archive. Publishing the field changes the schema hash and requires migration. |
+| The business key, unit or time meaning differs | Review whether a different mapping, schema migration or separate dataset is required. |
 | The sample or definitions cannot establish compatibility | Keep permitted raw evidence and block standard publication until the mapping is reviewed. |
 
 See the [architecture invariants](architecture.md#architecture-invariants) for dataset
@@ -65,8 +65,8 @@ and time conventions.
 
 ### Dataset mapping
 
-The [rates mappings](../config/mappings/rates.yaml) select a dataset version,
-resource and priority for each feed below. `series` maps provider codes to
+The [rates mappings](../config/mappings/rates.yaml) group feeds by dataset ID
+and select their resources and priorities. `series` maps provider codes to
 identifiers and `table` maps Treasury columns to tenors. The processor reads
 `fields` and converts `units` into the measure's declared unit. See the
 [dataset dictionary](datasets/index.md) for the resulting field origins.

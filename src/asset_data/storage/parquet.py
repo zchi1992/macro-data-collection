@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 from asset_data.metadata.manifests import Layout, ParquetFile
 from asset_data.metadata.models import DatasetDefinition
 from asset_data.metadata.references import SourceReferences
-from asset_data.storage.object_store import DigestMismatch, ObjectStore, key_segment
+from asset_data.storage.object_store import DigestMismatch, ObjectStore, WriteConflict, key_segment
 from asset_data.storage.writes import write_immutable
 from asset_data.validate.contracts import validate_record
 
@@ -50,13 +50,29 @@ def _partition(layout: Layout, day: date) -> dict[str, str]:
     return values
 
 
-def _file_key(contract: DatasetDefinition, partition: dict[str, str], digest: str) -> str:
+def schema_binding_key(contract: DatasetDefinition) -> str:
+    return f"catalog/{key_segment(contract.dataset_id)}/schemas/{contract.schema_id}.sha256"
+
+
+def bind_schema(store: ObjectStore, contract: DatasetDefinition) -> None:
+    """Reserve the short ID atomically, including across concurrent first writers."""
+    try:
+        write_immutable(store, schema_binding_key(contract), contract.schema_hash.encode())
+    except WriteConflict as exc:
+        raise ValueError(
+            f"Schema ID collision for {contract.dataset_id}/{contract.schema_id}"
+        ) from exc
+
+
+def _file_key(
+    contract: DatasetDefinition, partition: dict[str, str], digest: str, *, legacy: bool = False
+) -> str:
     parts = [f"{key}={value}" for key, value in partition.items()]
     return "/".join(
         [
             "standard",
             key_segment(contract.dataset_id),
-            f"schema=v{contract.version}",
+            f"schema=v{contract.version}" if legacy else f"schema={contract.schema_id}",
             *parts,
             f"{digest}.parquet",
         ]
@@ -81,10 +97,13 @@ def write_partitions(
         parts = tuple(_partition(layout, day).items())
         groups[parts, str(row["provider"]), str(row["provider_code"])].append(dict(row))
     files: list[ParquetFile] = []
+    if groups:
+        bind_schema(store, contract)
     for (parts, provider, code), rows in sorted(groups.items()):
-        metadata: dict[bytes | str, bytes | str] | None = None
+        metadata: dict[bytes | str, bytes | str] = {"qdp.schema_hash": contract.schema_hash}
         if "provider" not in contract.fields:
-            metadata = {"qdp.provider": provider, "qdp.provider_code": code}
+            metadata["qdp.provider"] = provider
+            metadata["qdp.provider_code"] = code
         table = pa.Table.from_pylist(rows, schema=_schema(contract, metadata))
         buffer = BytesIO()
         pq.write_table(table, buffer, compression="zstd")  # pyright: ignore[reportUnknownMemberType]
@@ -153,8 +172,16 @@ def verify_file(
     registry: SourceReferences | None = None,
 ) -> list[dict[str, Any]]:
     parquet = _open_file(store, file)
-    if parquet.schema_arrow != _schema(contract):
+    actual = parquet.schema_arrow
+    expected = _schema(contract)
+    if sorted(actual.names) != sorted(expected.names) or any(
+        actual.field(name) != expected.field(name)  # pyright: ignore[reportUnknownMemberType]
+        for name in expected.names
+    ):
         raise ValueError(f"Parquet schema differs from contract: {file.key}")
+    pinned_hash = (actual.metadata or {}).get(b"qdp.schema_hash")
+    if pinned_hash is not None and pinned_hash != contract.schema_hash.encode():
+        raise ValueError(f"Parquet schema hash differs from contract: {file.key}")
     if parquet.metadata.num_rows != file.row_count:
         raise ValueError(f"Incorrect row count: {file.key}")
     rows = _source_rows(parquet)
@@ -166,6 +193,6 @@ def verify_file(
     partition = _partition(file.layout, min(days))
     if partition != _partition(file.layout, max(days)) or partition != file.partition_values:
         raise ValueError(f"Incorrect partition: {file.key}")
-    if _file_key(contract, partition, file.sha256) != file.key:
+    if _file_key(contract, partition, file.sha256, legacy=pinned_hash is None) != file.key:
         raise ValueError(f"Malformed standard object key: {file.key}")
     return rows

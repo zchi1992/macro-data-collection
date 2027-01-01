@@ -66,6 +66,9 @@ those two datasets.
 
 ## Progress
 
+- [x] (2027-01-01) Derived schema identity from resolved fields, removed manual
+  YAML versions and verified short-ID collisions, old releases and migration.
+
 - [x] (2026-12-31) Task 1 mapping work. Replaced `config/instruments.yaml` with grouped
   rates mappings. Pinned source columns, input units, rate selectors and priorities
   for replay. Generated field origins from these mappings and isolated
@@ -106,6 +109,10 @@ Earlier results and outstanding environment checks follow in their original scop
 - [x] (2026-12-29 08:30Z) Split the migration code by responsibility, published the data dictionary and exercised seven view definitions over the two v1 file contracts. Replayed archived inputs, verified the installed wheel and repeated the synthetic staging rehearsal.
 
 ## Surprises & Discoveries
+
+Two archived daily rates definitions used calendar descriptions in `frequency`.
+Normalizing those two exact labels before hashing allowed compatible new files
+to join the old history without modifying the original snapshots.
 
 
 ### Legacy collector review on 2026-12-31
@@ -171,6 +178,11 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
+Use the first eight hexadecimal digits of a dataset's full schema hash in object
+keys. Keep the full digest in each new manifest and bind a short ID to one digest
+per dataset. This keeps paths short and prevents an ambiguous append. Preserve
+the numerical rates format for reading legacy files and source snapshots.
+
 
 On 2026-12-31 the owner removed `curve_id`, `provider`, `provider_code` and
 `unit` from standard output. The dataset identifies the curve. Each measure
@@ -191,8 +203,8 @@ verified or the owner explicitly retires that feed.
 
 The owner narrowed the first edition to US Treasury par yields and overnight funding.
 Use `config/datasets/rates.yaml` as the sole source of public field, key and unit
-definitions. Mappings select a dataset and version. A release pins that definition.
-Use a new version for schema or semantic changes and a new release for observations
+definitions. Mappings select a dataset by ID. The release pins the resolved
+definition and its schema hash. Migrate schema or semantic changes and use a new release for observations
 and corrections. Keep dataset-specific release IDs and retain the old staging
 prefix with its original reader. Test other feeds only for legacy compatibility.
 
@@ -211,6 +223,10 @@ On 2026-12-11 the owner approved classification before schema design. Record fam
 Retain raw batches and all objects referenced by published releases. Market and fundamental revisions are assumed infrequent, with bounded overlap rather than full-history refreshes. These decisions preserve reproducibility without requiring continuous historical re-collection.
 
 ## Outcomes & Retrospective
+
+On 2027-01-01 all 218 tests passed with a fresh PostgreSQL 18 database.
+Both saved v2 fixtures supported a pinned read, rollback and append under
+the new schema IDs. Live R2 verification remains separate.
 
 The installed wheel loaded all seven active mappings independently of the
 legacy SQL seed. It replayed the saved 10Y and SOFR captures (4.25% and 3.68%),
@@ -239,8 +255,8 @@ Keep the PR #12 worktree, current packages and `asset-data` CLI. The target
 Defer the directory migration and package renames to Task 7. Retain the
 PostgreSQL reader for legacy consumers until their queries are covered.
 
-A dataset definition specifies the public fields, key and units. Its version
-identifies the meaning of those fields. A release ID identifies an immutable
+A dataset definition specifies the public fields, key and units. Its hash
+identifies the resolved schema. A release ID identifies an immutable
 snapshot of one dataset. Resolve every release using its own definition and
 source references, including the older `catalog/registry/` snapshots.
 
@@ -280,14 +296,14 @@ questions. Use views or derived datasets for later combinations and splits.
 Group definitions by economic category in `config/datasets/<category>.yaml`.
 Use region and dataset ID as successive keys. Parent directories are optional.
 Keep dataset and field descriptions in `docs/datasets/descriptions.yaml`.
-Declare each dataset's name, version, frequency, business key, fields and units. Reference
+Declare each dataset's name, frequency, business key, fields and units. Reference
 `config/fields.yaml` explicitly where appropriate. Document source evidence in
 `docs/source_matrix.md`. Rebuild the dictionary using
 `uv run python scripts/generate_dataset_dictionary.py > docs/datasets/index.md`.
 Keep release time null when absent. A verified ALFRED date can support a daily
 cutoff. Use first capture otherwise.
 
-A hundred industry indexes with equivalent daily point semantics can share a contract and have separate rows in a domain reference dataset. A second provider can reuse that contract with a source mapping after checking index identity, units, calendar, return methodology and revision semantics. Constituent weights introduce a member identity and effective period, so they require a separate admission decision. If an incoming source conflicts with the contract, retain the raw evidence and block standard publication until a mapping correction, compatible extension, new version or separate dataset is reviewed. Increment the definition version for field changes (including nullable additions), key, unit or semantic changes. Test old files and readers. A corrected observation creates a data revision under the existing contract when its definition is unchanged.
+A hundred industry indexes with equivalent daily point semantics can share a contract and have separate rows in a domain reference dataset. A second provider can reuse that contract with a source mapping after checking index identity, units, calendar, return methodology and revision semantics. Constituent weights introduce a member identity and effective period, so they require a separate admission decision. If an incoming source conflicts with the contract, retain the raw evidence and block standard publication until a mapping correction, schema migration or separate dataset is reviewed. Field changes (including nullable additions), key, unit and frequency changes produce a new schema hash. Review semantic changes separately. Test old files and readers. A corrected observation creates a data revision under the existing contract when its definition is unchanged.
 
 Use [SDMX structure examples](https://github.com/sdmx-twg/sdmx-ml) to identify dimensions and measures, [Open Data Contract Standard](https://github.com/bitol-io/open-data-contract-standard) for the contract and quality template, and [Iceberg snapshots and manifests](https://github.com/apache/iceberg/blob/main/format/spec.md) for publication semantics. These are design references. The runtime uses the project's YAML contracts, PyArrow and R2.
 
@@ -349,8 +365,9 @@ Expected output is `R2 staging read/write/delete OK: <staging-bucket>`. On acces
 Use these four key prefixes for collection and publication. Source payloads and normalized datasets have different identities, and a collection run may contribute to more than one release.
 
     raw/{provider}/{resource}/ingest_date=YYYY-MM-DD/{run_id}/{sha256}
-    standard/{dataset_id}/schema=vN/{optional_partition_path}/{sha256}.parquet
+    standard/{dataset_id}/schema={schema_id}/{optional_partition_path}/{sha256}.parquet
     catalog/{dataset_id}/releases/{release_id}.json
+    catalog/{dataset_id}/schemas/{schema_id}.sha256
     catalog/{dataset_id}/latest.json
     catalog/registry/{reference_version}.json
     ops/runs/{run_id}/report.json
@@ -387,11 +404,11 @@ change. Earlier passing fixtures remain useful without closing live checks.
    `tests/unit/test_dataset_contracts.py`.
    Require collection for both datasets to resolve source fields without
    `config/instruments.yaml`. Exercise the SQL loader separately.
-   Reject duplicate ID/version pairs, missing required fields, unsupported units, unresolved
-   versions, unknown regions and ambiguous source codes or tenor mappings.
+   Reject duplicate dataset IDs, missing required fields, unsupported units,
+   explicit YAML versions, unknown regions and ambiguous source codes or tenor mappings.
 2. Extend `src/asset_data/metadata/references.py` to read grouped
    `config/mappings/rates.yaml` using the [mapping example](#source-mappings).
-   Resolve `dataset_id` and `version` through `DatasetRegistry.get_dataset`.
+   Resolve the current definition through `DatasetRegistry.get_dataset(dataset_id)`.
    Use `fields` for direct column mappings, `series` for provider codes and
    `table` for source tables. Preserve request parameters and source priorities.
    Resolve shared fields only where the definition references them.
@@ -423,7 +440,6 @@ and no FRED curve job. `fields` maps output names to input fields. `units`
 describes the inputs. The dataset definition supplies the target units.
 
     us_treasury_par_yield_curve:
-      version: 2
       sources:
         fred:
           resource: series_observations
@@ -557,8 +573,8 @@ Check `src/asset_data/pipeline/planner.py`, `pipeline/state.py`,
 2. In `src/quant_data_client/client.py` resolve the manifest once per dataset.
    Read the pinned schema and source references, prune files by bounds and
    apply quality and availability before revision and priority selection.
-   `get_dataset(dataset_id, version=..., vintage=...)` checks the definition
-   version and applies a UTC day cutoff. Supply `release_id` to the client
+   `get_dataset(dataset_id, version=..., vintage=...)` checks the rates format
+   and applies a UTC day cutoff. Supply `release_id` to the client
    to reproduce the snapshot. Keep one ID per dataset in joint analyses.
 3. Keep `src/asset_data_client/` available for SQL queries during migration.
    Use legacy client and API tests to verify field order, freshness, history
@@ -717,3 +733,8 @@ Revised on 2026-12-29 to align the pre-cutover modules, domain views and migrati
 
 Revised on 2026-12-31 for the v2 rates columns. Rebuild under a fresh prefix
 so existing v1 snapshots retain their original schemas and source history.
+
+Revised on 2027-01-01 to derive schema identity in Python. Test
+`tests/unit/test_parquet_layout.py` and `tests/unit/test_architecture.py`
+with `uv run pytest`. Check for eight hexadecimal digits on new file keys
+and a rejected append on a hash mismatch. Retain old objects for rollback.

@@ -289,6 +289,8 @@ class CollectionRunner:
                 return committed
             if previous and previous.contract_version != contract.version:
                 raise ValueError("Migrate history into an isolated prefix before changing version")
+            if previous and self.catalog.contract(previous).schema_hash != contract.schema_hash:
+                raise ValueError("Dataset schema changed. Migrate history into an isolated prefix.")
             previous_outcomes = previous.outcomes if previous else {}
             committed = (
                 row

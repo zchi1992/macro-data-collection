@@ -39,7 +39,7 @@ def _tables(
     definitions: list[DatasetDefinition], sources: SourceReferences, notes: dict
 ) -> list[str]:
     index = [
-        "| Dataset | Dataset ID | Version | Update frequency |",
+        "| Dataset | Dataset ID | Schema ID | Update frequency |",
         "|---|---|---|---|",
     ]
     details: list[str] = []
@@ -47,7 +47,7 @@ def _tables(
         anchor = dataset.name.lower().replace(" ", "-")
         index.append(
             f"| [{dataset.name}](#{anchor}) | `{dataset.dataset_id}` | "
-            f"{dataset.version} | {dataset.frequency} |"
+            f"`{dataset.schema_id}` | {dataset.frequency} |"
         )
         key = ", ".join(f"`{name}`" for name in dataset.business_key)
         details.extend(

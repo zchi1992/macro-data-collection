@@ -58,6 +58,30 @@ def make_rate(day):
     }
 
 
+@pytest.mark.parametrize("missing", [True, False])
+def test_manifest_requires_the_full_matching_schema_hash(missing):
+    import json
+
+    store = MemoryObjectStore()
+    catalog = ReleaseCatalog(store)
+    contract = DatasetRegistry().get_dataset("us_overnight_rates")
+    release = DatasetRelease(
+        contract_version=2,
+        dataset_id=contract.dataset_id,
+        release_id="jan",
+        files=write_partitions(store, contract, [make_rate(date(2026, 1, 1))]),
+    )
+    catalog.publish(contract.dataset_id, release)
+    key = f"catalog/{contract.dataset_id}/releases/jan.json"
+    manifest = json.loads(store.get(key).body)
+    assert manifest.pop("schema_hash") == contract.schema_hash
+    if not missing:
+        manifest["schema_hash"] = contract.schema_id + "0" * 56
+    store.put(key, json.dumps(manifest).encode())
+    with pytest.raises(ValueError, match="schema hash"):
+        catalog.resolve(contract.dataset_id)
+
+
 def test_failed_publish_preserves_previous_release(monkeypatch):
     store = MemoryObjectStore()
     contract = DatasetRegistry().get_dataset("us_overnight_rates", 2)

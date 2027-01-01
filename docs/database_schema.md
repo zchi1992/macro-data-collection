@@ -21,14 +21,21 @@ units and source priorities. Changes to these rules affect new captures.
 Replay uses the archived rules. Earlier captures that predate explicit field
 mappings retain the parser's original column names and percent units.
 
-The definition's positive integer `version` selects a schema with the dataset ID.
-The writer stores files under `standard/<dataset_id>/schema=v<version>/`.
-A manifest stores the resolved definition in `contract_snapshot` and records its
-version in `contract_version`. The pointer records the same value in `schema_version`.
-A daily update or correction creates a release under the same definition.
-A change to keys, columns, field types, nullability, units or business meaning
-requires a new definition version. Validate and rebuild the history under a
-fresh prefix before switching readers. The collector rejects mixed versions.
+Dataset and mapping YAML use the dataset ID alone. Remove `version` from local
+copies of those files when upgrading. Leave archived manifests intact.
+Python computes the [schema hash](architecture.md#architecture-invariants)
+after expanding field references and defaults. The two legacy daily calendar
+labels resolve to `daily` for hashing. The manifest stores `contract_snapshot`
+and the full `schema_hash`. New Parquet footers carry the same hash.
+
+The first eight hex digits form the `schema_id`. Before writing files under
+`standard/<dataset_id>/schema=<schema_id>/`, the writer reserves the ID
+with an immutable full hash at `catalog/<dataset_id>/schemas/<schema_id>.sha256`.
+A collision blocks the write. Old `schema=v1/` and `schema=v2/` keys remain valid.
+The numeric `contract_version` and pointer `schema_version` retain the legacy
+rates format for compatibility. Check the full hash for schema equality.
+Daily updates and corrections create new releases. For incompatible changes,
+validate and rebuild history under a fresh prefix before switching readers.
 Earlier releases remain readable at their original prefix with their pinned
 definition. Generic pre-refactor staging files require their original reader.
 

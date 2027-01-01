@@ -1,4 +1,4 @@
-"""Resolve versioned business datasets without loading the instrument inventory."""
+"""Resolve the current definition of each dataset by ID."""
 
 from collections.abc import Hashable
 from pathlib import Path
@@ -10,6 +10,8 @@ from asset_data.metadata.models import DatasetDefinition, default_config_root
 
 CURVE = "us_treasury_par_yield_curve"
 FUNDING = "us_overnight_rates"
+# Rates v2 stores source information in Parquet metadata. Each schema has its own hash.
+_RATES_FORMAT_VERSION = 2
 _CATEGORIES = {"stocks", "indices", "commodities", "options", "rates", "fx", "economy"}
 _REGIONS = {"cn", "us", "apac", "europe", "em", "global"}
 
@@ -17,8 +19,8 @@ _REGIONS = {"cn", "us", "apac", "europe", "em", "global"}
 class DatasetRegistry:
     def __init__(self, config_root: Path | None = None) -> None:
         self.root = (config_root or default_config_root()).resolve()
-        self._definitions: dict[tuple[str, int], DatasetDefinition] = {}
-        self._groups: dict[tuple[str, int], tuple[str, str]] = {}
+        self._definitions: dict[str, DatasetDefinition] = {}
+        self._groups: dict[str, tuple[str, str]] = {}
         shared = read_document(self.root / "fields.yaml")
         for path in sorted((self.root / "datasets").rglob("*.yaml")):
             if path.stem not in _CATEGORIES:
@@ -28,26 +30,27 @@ class DatasetRegistry:
                     raise ValueError(f"Unknown dataset region {region} in {path}")
                 for dataset_id, spec in _mapping(entries, path).items():
                     definition = _definition(dataset_id, spec, shared, self.root, path)
-                    key = dataset_id, definition.version
-                    if key in self._definitions:
-                        raise ValueError(f"Duplicate dataset definition {key} at {path}")
-                    self._definitions[key] = definition
-                    self._groups[key] = path.stem, region
+                    if dataset_id in self._definitions:
+                        raise ValueError(f"Duplicate dataset definition {dataset_id} at {path}")
+                    self._definitions[dataset_id] = definition
+                    self._groups[dataset_id] = path.stem, region
 
     def group(self, dataset_id: str) -> tuple[str, str]:
         """Return the current category and region independently of storage identity."""
-        definition = self.get_dataset(dataset_id)
-        return self._groups[dataset_id, definition.version]
+        if dataset_id not in self._groups:
+            raise ValueError(f"No admitted dataset for {dataset_id}")
+        return self._groups[dataset_id]
 
     def list_datasets(self) -> tuple[str, ...]:
-        return tuple(sorted({name for name, _ in self._definitions}))
+        return tuple(sorted(self._definitions))
 
     def get_dataset(self, dataset_id: str, version: int | None = None) -> DatasetDefinition:
-        if version is None:
-            version = max((v for name, v in self._definitions if name == dataset_id), default=0)
-        if type(version) is not int or (dataset_id, version) not in self._definitions:
-            raise ValueError(f"No admitted dataset for {dataset_id} v{version}")
-        return self._definitions[dataset_id, version].model_copy(deep=True)
+        definition = self._definitions.get(dataset_id)
+        if definition is None:
+            raise ValueError(f"No admitted dataset for {dataset_id}")
+        if version is not None and (type(version) is not int or version != definition.version):
+            raise ValueError(f"No admitted dataset for {dataset_id} version {version}")
+        return definition.model_copy(deep=True)
 
 
 class _UniqueLoader(yaml.SafeLoader):
@@ -82,6 +85,8 @@ def _definition(
     document = _mapping(spec, path)
     if "dataset_id" in document:
         raise ValueError(f"Use the mapping key for dataset_id in {path}")
+    if "version" in document:
+        raise ValueError(f"Remove version from {dataset_id} in {path}. Schema IDs are derived.")
     if not isinstance(document.get("fields"), dict):
         raise ValueError(f"Expected a fields mapping in {path}")
     fields = _mapping(document["fields"], path).copy()
@@ -94,5 +99,11 @@ def _definition(
                 raise ValueError(f"Unknown shared field {ref} in {path}")
             fields[name] = shared[ref]
     return DatasetDefinition.model_validate(
-        document | {"dataset_id": dataset_id, "fields": fields, "config_root": root}
+        document
+        | {
+            "dataset_id": dataset_id,
+            "version": _RATES_FORMAT_VERSION,
+            "fields": fields,
+            "config_root": root,
+        }
     )
