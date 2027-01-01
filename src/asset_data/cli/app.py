@@ -82,7 +82,7 @@ def schedule_preview(
 def schedule_run(
     now: Annotated[str | None, typer.Option("--now")] = None,
     fixture: Annotated[
-        bool, typer.Option("--fixture", help="Use the Treasury 10Y and FRED SOFR samples.")
+        bool, typer.Option("--fixture", help="Use the Treasury curve and FRED SOFR samples.")
     ] = False,
     offline: Annotated[
         bool, typer.Option("--offline", help="Keep fixture objects in memory.")
@@ -104,10 +104,13 @@ def schedule_run(
     schedules = _schedules(settings)
     prefix = "fixtures/schedule" if fixture else ""
     if fixture:
-        fixture_streams = {f"us_treasury/{CURVE}/RATE_US_TSY_10Y", f"fred/{FUNDING}/RATE_US_SOFR"}
+        fixture_streams = {
+            f"us_treasury/{CURVE}/daily_treasury_yield_curve",
+            f"fred/{FUNDING}/SOFR",
+        }
         schedules = [item for item in schedules if item.key in fixture_streams]
         if len(schedules) != len(fixture_streams):
-            typer.echo("Treasury 10Y and FRED SOFR fixture schedules are required", err=True)
+            typer.echo("Treasury curve and FRED SOFR fixture schedules are required", err=True)
             raise typer.Exit(EXIT_CONFIG)
     store: ObjectStore
     try:

@@ -26,7 +26,7 @@ class Table(BaseModel, extra="forbid"):
 class SourceMapping(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    resource: Name
+    resource: Name | None = None
     priority: int = Field(ge=0)
     fields: dict[Name, Name]
     units: dict[Name, Literal["percent", "basis_points", "fraction"]]
@@ -57,15 +57,6 @@ class DatasetMapping(BaseModel, extra="forbid"):
     sources: dict[Name, SourceMapping] = Field(min_length=1)
 
 
-# Resource names correspond to the requests and parsers supported by each provider.
-_RESOURCES = {
-    "us_treasury": "daily_treasury_yield_curve",
-    "ny_fed": "reference_rates",
-    "fred": "series_observations",
-    "wind": "manual_export",
-}
-
-
 def iter_sources(
     root: Path,
 ) -> Iterator[tuple[DatasetDefinition, str, SourceMapping]]:
@@ -81,8 +72,13 @@ def iter_sources(
             if registry.group(name)[0] != path.stem:
                 raise ValueError(f"Mapping category does not match {name} in {path}")
             for provider, source in entry.sources.items():
-                if _RESOURCES.get(provider) != source.resource:
-                    raise ValueError(f"Unsupported resource {provider}/{source.resource}")
+                if provider == "fred":
+                    if source.resource is not None:
+                        raise ValueError("FRED series keys already identify raw resources")
+                elif not source.resource:
+                    raise ValueError(f"Missing resource for {provider}")
+                if provider == "wind" and source.resource != "manual_export":
+                    raise ValueError("Only reviewed Wind file imports are supported")
                 if provider == "us_treasury" and (name != CURVE or not source.table):
                     raise ValueError("Treasury requires a yield curve table")
                 if provider == "ny_fed" and (name != FUNDING or not source.series):

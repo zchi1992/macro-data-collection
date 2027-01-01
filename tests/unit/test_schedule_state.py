@@ -48,8 +48,10 @@ def test_last_failed_source_appears_in_cycle_release() -> None:
     store = MemoryObjectStore()
     runner = CollectionRunner(store, Settings(), fixture=True)
     dataset = "us_overnight_rates"
-    ny_fed = DatasetSchedule(provider_id="ny_fed", dataset_id=dataset, instrument_id="RATE_US_SOFR")
-    fred = DatasetSchedule(provider_id="fred", dataset_id=dataset, instrument_id="RATE_US_SOFR")
+    ny_fed = DatasetSchedule(
+        provider_id="ny_fed", dataset_id=dataset, resource_id="reference_rates"
+    )
+    fred = DatasetSchedule(provider_id="fred", dataset_id=dataset, resource_id="SOFR")
     # NY Fed has a July 1 observation. The FRED fixture ends in June.
     report = run_schedule(datetime(2026, 7, 1, 21, tzinfo=UTC), [ny_fed, fred], store, runner)
     assert report.counts == {"published": 1, "failed": 1}
@@ -80,7 +82,7 @@ def test_published_job_recovers_checkpoint() -> None:
     store = InterruptCheckpoint()
     store.interrupt = True
     publisher = Publisher()
-    schedule = DatasetSchedule(provider_id="ecb", dataset_id="series", instrument_id="EUR")
+    schedule = DatasetSchedule(provider_id="ecb", dataset_id="series", resource_id="EUR")
     now = datetime(2026, 7, 1, 0, 30, tzinfo=UTC)
     with pytest.raises(OSError, match="interrupted checkpoint"):
         run_schedule(now, [schedule], store, publisher)
@@ -93,7 +95,7 @@ def test_published_job_recovers_checkpoint() -> None:
 
 
 def test_parallel_wakeup_honors_existing_attempt_lease() -> None:
-    schedule = DatasetSchedule(provider_id="ecb", dataset_id="series", instrument_id="EUR")
+    schedule = DatasetSchedule(provider_id="ecb", dataset_id="series", resource_id="EUR")
     now = datetime(2026, 7, 1, 0, 30, tzinfo=UTC)
     store = MemoryObjectStore()
 
@@ -122,7 +124,7 @@ def test_rollback_requeues_entire_lost_range_in_bounded_chunks() -> None:
     schedule = DatasetSchedule(
         provider_id="ny_fed",
         dataset_id="us_overnight_rates",
-        instrument_id="RATE_US_SOFR",
+        resource_id="reference_rates",
         catchup_limit=2,
         lookback_days=0,
     )
@@ -152,7 +154,7 @@ def test_delayed_publication_persists_next_retry_and_resumes() -> None:
                 raise ValueError("upstream data absent")
             return super().collect(job, run_id, now)
 
-    schedule = DatasetSchedule(provider_id="ecb", dataset_id="series", instrument_id="EUR")
+    schedule = DatasetSchedule(provider_id="ecb", dataset_id="series", resource_id="EUR")
     now = datetime(2026, 7, 1, 0, 15, tzinfo=UTC)
     store = MemoryObjectStore()
     publisher = Delayed()

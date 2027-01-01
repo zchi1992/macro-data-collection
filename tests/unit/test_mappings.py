@@ -24,9 +24,9 @@ NOW = datetime(2026, 7, 16, tzinfo=UTC)
 @pytest.fixture
 def root(tmp_path):
     root = tmp_path / "config"
-    for name in ("datasets", "mappings"):
+    for name in ("datasets", "mappings", "providers"):
         copytree(Path("config") / name, root / name)
-    for name in ("fields", "providers", "quality_rules", "schedules"):
+    for name in ("fields", "quality_rules", "schedules"):
         path = Path(f"{name}.yaml")
         (root / path).write_bytes((Path("config") / path).read_bytes())
     return root
@@ -35,7 +35,8 @@ def root(tmp_path):
 def test_current_feeds_are_independent_of_sql_seed(root):
     sources = load_references(root)
     assert len(sources.instruments) == 6
-    assert len(sources.mappings) == len(load_schedules(root / "schedules.yaml")) == 7
+    assert len(sources.mappings) == 7
+    assert len(load_schedules(root / "schedules.yaml")) == 3
     assert sources.mapping_for("RATE_US_TSY_10Y").provider_symbol == "BC_10YEAR"
     assert sources.mapping_for("RATE_US_SOFR").provider_id == "ny_fed"
     assert sources.mapping_for("RATE_US_SOFR", "fred").priority == 20
@@ -58,7 +59,7 @@ def test_changed_field_names_and_units_are_pinned_for_replay(root):
     path.write_text(yaml.safe_dump(data))
 
     def respond(request):
-        assert request.url.params["eventCodes"] == "525"
+        assert "eventCodes" not in request.url.params
         return httpx.Response(
             200, json={"refRates": [{"type": "SOFR", "asOf": "2026-07-01", "rateBps": 368}]}
         )
@@ -193,7 +194,7 @@ def test_ny_fed_selects_the_mapped_rate_from_a_mixed_response(root):
     path.write_text(yaml.safe_dump(data))
 
     def respond(request):
-        assert request.url.params["eventCodes"] == "test"
+        assert "eventCodes" not in request.url.params
         return httpx.Response(200, content=Path("tests/fixtures/ny_fed_rates.json").read_bytes())
 
     store = MemoryObjectStore()

@@ -1,0 +1,29 @@
+provider_id: fred
+base_url: https://api.stlouisfed.org
+license_note: Series-specific source and copyright notes must be retained.
+auth:
+  type: api_key
+  env: ASSET_DATA_FRED_API_KEY
+
+endpoints:
+  series_observations:
+    method: GET
+    path: /fred/series/observations
+    params:
+      series_id: "{resource_id}"
+      observation_start: "{start_date}"
+      observation_end: "{end_date}"
+      file_type: json
+      sort_order: asc
+      limit: 100000
+      realtime_start: "1776-07-04"
+      realtime_end: "9999-12-31"
+      output_type: 1
+    resources:
+      - SOFR
+      - DGS10
+      - DGS2
+      - CPIAUCSL
+      - UNRATE
+      - GDP
+      - GDPC1

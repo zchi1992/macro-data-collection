@@ -22,7 +22,7 @@ Treasury and FRED responses and requires no provider credentials. The FRED adapt
 After the workflow reaches the default branch, enable Actions, select **Staging
 collection → Run workflow**, and inspect the summary for the bucket, full object
 key and status counts. Read the reported JSON with staging reader credentials.
-The first run publishes a July 1 Treasury point and the June 30 SOFR observation under `fixtures/schedule/`.
+The first run publishes five July 1 Treasury points and the June 30 SOFR observation under `fixtures/schedule/`.
 Hourly replays of that date record skipped checkpoints and a fresh run report.
 If publication was interrupted after the pointer advanced, a replay looks up
 the stable task key in the published release history and repairs the checkpoint.
@@ -40,10 +40,10 @@ Run the same check from a checkout with
 `uv run asset-data schedule run --fixture --now 2026-07-01T21:30:00Z`. Add
 `--offline` to run against a new in-memory store. Preview uses local configuration
 and optional `--state` JSON with a `streams` mapping keyed by
-`provider_id/dataset_id/instrument_id`. Each value is the object from its
+`provider_id/dataset_id/resource_id`. Each value is the object from its
 `ops/checkpoints/` key.
 
-The dataset schedule sets release windows, calendars, retry intervals and
+The resource schedule sets release windows, calendars, retry intervals and
 bounded overlap. Treasury and NY Fed use the SIFMA US government securities
 market calendar, including Columbus Day, Veterans Day and date-specific
 Good Friday sessions. On its first invocation a stream starts at the current target.

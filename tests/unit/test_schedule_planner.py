@@ -23,16 +23,11 @@ def test_government_securities_holidays_are_closed_for_treasury_and_sofr(stamp: 
     assert all(job.status == "waiting" for job in jobs if job.provider_id == "fred")
 
 
-def test_schedule_must_match_the_admitted_dataset(tmp_path: Path) -> None:
+def test_schedule_must_match_an_admitted_resource(tmp_path: Path) -> None:
     config = copytree("config", tmp_path / "config")
     path = config / "schedules.yaml"
-    path.write_text(
-        "policies: {}\n"
-        "streams:\n"
-        "  - schedule: {provider_id: fred, dataset_id: us_treasury_par_yield_curve}\n"
-        "    instruments: [RATE_US_SOFR]\n"
-    )
-    with pytest.raises(ValueError, match="RATE_US_SOFR"):
+    path.write_text(path.read_text().replace("[SOFR]", "[DGS10]"))
+    with pytest.raises(ValueError, match="fred/DGS10"):
         load_schedules(path)
 
 
@@ -51,7 +46,7 @@ def test_market_release_uses_exchange_sessions(stamp: str, status: str) -> None:
     schedule = DatasetSchedule(
         provider_id="fred",
         dataset_id="series",
-        instrument_id="SP500",
+        resource_id="SP500",
         timezone="America/New_York",
         calendar="XNYS",
         delay_after_close_minutes=60,
@@ -64,7 +59,7 @@ def test_missed_invocations_catch_up_in_bounded_chunks() -> None:
     schedule = DatasetSchedule(
         provider_id="coinbase",
         dataset_id="market_bars",
-        instrument_id="BTC",
+        resource_id="BTC",
         target_lag_days=1,
         lookback_days=3,
         catchup_limit=2,
@@ -81,7 +76,7 @@ def test_retry_deadline_defers_until_next_release_day() -> None:
     schedule = DatasetSchedule(
         provider_id="ecb",
         dataset_id="series",
-        instrument_id="EUR",
+        resource_id="EUR",
         deadline_minutes=120,
     )
     target = date(2026, 7, 1)

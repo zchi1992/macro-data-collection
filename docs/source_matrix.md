@@ -74,7 +74,7 @@ The legacy PostgreSQL inventory does not grant publication access.
 
 | Provider | Dataset | Mapping and sample |
 |---|---|---|
-| US Treasury | [Treasury par yield curve](../config/datasets/rates.yaml) | Read 3M, 2Y, 5Y, 10Y and 30Y from the [daily curve](../tests/fixtures/treasury_yield_curve.xml). Keep percent units and omit missing points. |
+| US Treasury | [Treasury par yield curve](../config/datasets/rates.yaml) | Read 3M, 2Y, 5Y, 10Y and 30Y from the [daily curve](../tests/fixtures/treasury_full_curve.xml). Keep percent units and omit missing points. |
 | NY Fed | [Overnight funding rates](../config/datasets/rates.yaml) | Select `type=SOFR` from the [reference rates](../tests/fixtures/ny_fed_rates.json) by effective date. Retain the revision indicator. |
 | FRED | [Overnight funding rates](../config/datasets/rates.yaml) | Use SOFR as a backup. Preserve [gaps and ALFRED vintage dates](../tests/fixtures/fred_observations.json). |
 

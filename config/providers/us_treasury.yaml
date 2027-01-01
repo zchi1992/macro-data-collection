@@ -1,0 +1,15 @@
+provider_id: us_treasury
+base_url: https://home.treasury.gov
+license_note: Official U.S. government daily interest-rate XML feed. Verify reuse terms before redistribution.
+
+endpoints:
+  interest_rates:
+    method: GET
+    path: /resource-center/data-chart-center/interest-rates/pages/xml
+    params:
+      data: "{resource_id}"
+      field_tdr_date_value: "{year}"
+    resources:
+      - daily_treasury_yield_curve
+      - daily_treasury_real_yield_curve
+      - daily_treasury_bill_rates

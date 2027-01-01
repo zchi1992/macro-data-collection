@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from asset_data.domain import MarketBar, RawResponse, SeriesObservation, SeriesObservationBatch
+from asset_data.metadata.providers import Provider
 from asset_data.metadata.references import ProviderSymbolConfig, SourceReferences
 from asset_data.process.parsers import API_PARSERS, wind
 from asset_data.providers.api import fetch_responses
@@ -23,8 +24,16 @@ type SourceRecords = tuple[list[MarketBar | SeriesObservation], list[date]]
 
 @dataclass(frozen=True)
 class ApiInput:
+    """Compatibility input for callers requesting one v2 instrument."""
+
     provider_id: str
     instrument_id: str
+
+
+@dataclass(frozen=True)
+class ResourceInput:
+    provider_id: str
+    resource_id: str
 
 
 @dataclass(frozen=True)
@@ -35,10 +44,11 @@ class FileInput:
 
 
 def read_source(
-    source: ApiInput | FileInput,
+    source: ApiInput | ResourceInput | FileInput,
     evidence: Evidence,
     registry: SourceReferences,
     settings: Settings,
+    providers: dict[str, Provider],
     start: date,
     end: date,
     now: datetime,
@@ -85,46 +95,68 @@ def read_source(
         records, missing = wind.parse_file(raw, source.mapping, registry, captured)
         return list(records), missing
 
-    mapping = _approved_mapping(source, registry, dataset_id, contract_version)
-    evidence.source_dataset = mapping.dataset
+    mappings = approved_mappings(source, registry, dataset_id, contract_version)
+    evidence.source_dataset = mappings[0].dataset
     evidence.parser_version = API_PARSERS[source.provider_id].PARSER_VERSION
     result: list[MarketBar | SeriesObservation] = []
     absent: set[date] = set()
     responses = fetch_responses(
-        mapping,
+        providers[source.provider_id],
+        evidence.source_dataset,
         settings,
         start,
         end,
         archive,
+        provider_symbol=mappings[0].provider_symbol if isinstance(source, ApiInput) else None,
         fixture_time=now if fixture else None,
         transport=transport,
     )
     with closing(responses):
         for response in responses:
-            rows, gaps = _parse_api(response, mapping, registry)
+            rows, gaps = _parse_resource(response, mappings, registry)
             result.extend(rows)
             absent.update(gaps)
     return result, sorted(absent)
 
 
-def _approved_mapping(
-    source: ApiInput,
+def input_mappings(
+    source: ApiInput | ResourceInput, registry: SourceReferences
+) -> list[ProviderSymbolConfig]:
+    if isinstance(source, ResourceInput):
+        return registry.resource_mappings(source.provider_id, source.resource_id)
+    return [registry.mapping_for(source.instrument_id, source.provider_id)]
+
+
+def approved_mappings(
+    source: ApiInput | ResourceInput,
     registry: SourceReferences,
     dataset_id: str,
     contract_version: int,
-) -> ProviderSymbolConfig:
-    mapping = registry.mapping_for(source.instrument_id, source.provider_id)
-    instrument = registry.instrument(source.instrument_id)
-    if not instrument.enabled or not any(
-        p.enabled and p.provider_id == source.provider_id for p in registry.providers
-    ):
-        raise ValueError("Disabled provider or instrument")
-    if (
-        mapping.transform_json.get("dataset_id"),
-        mapping.transform_json.get("version"),
-    ) != (dataset_id, contract_version):
-        raise ValueError("Provider feed does not have an approved mapping to this contract")
-    return mapping
+) -> list[ProviderSymbolConfig]:
+    mappings = input_mappings(source, registry)
+    if not any(p.enabled and p.provider_id == source.provider_id for p in registry.providers):
+        raise ValueError("Disabled provider")
+    for mapping in mappings:
+        if not registry.instrument(mapping.instrument_id).enabled:
+            raise ValueError("Disabled instrument")
+        if (
+            mapping.transform_json.get("dataset_id"),
+            mapping.transform_json.get("version"),
+        ) != (dataset_id, contract_version):
+            raise ValueError("Provider feed does not have an approved mapping to this contract")
+    return mappings
+
+
+def _parse_resource(
+    raw: RawResponse, mappings: list[ProviderSymbolConfig], registry: SourceReferences
+) -> SourceRecords:
+    records: list[MarketBar | SeriesObservation] = []
+    missing: set[date] = set()
+    for feed in mappings:
+        rows, gaps = _parse_api(raw, feed, registry)
+        records.extend(rows)
+        missing.update(gaps)
+    return records, sorted(missing)
 
 
 def _parse_api(
@@ -176,17 +208,20 @@ def replay_source(
 
     if manifest.http_status is None or not 200 <= manifest.http_status < 300:
         raise ValueError("Cannot replay an unsuccessful HTTP response")
-    if not manifest.instrument_id or not manifest.dataset_id or manifest.contract_version is None:
+    if not manifest.dataset_id or manifest.contract_version is None:
         raise ValueError("Missing API identity in raw manifest")
-    feed = _approved_mapping(
-        ApiInput(manifest.source, manifest.instrument_id),
-        registry,
-        manifest.dataset_id,
-        manifest.contract_version,
+    # Older manifests describe one column and may use the former FRED endpoint key.
+    source = (
+        ApiInput(manifest.source, manifest.instrument_id)
+        if manifest.instrument_id
+        else ResourceInput(manifest.source, manifest.source_dataset)
     )
+    feeds = approved_mappings(source, registry, manifest.dataset_id, manifest.contract_version)
+    if manifest.provider_symbol is not None:
+        feeds = [m for m in feeds if m.provider_symbol == manifest.provider_symbol]
     if (
-        feed.provider_symbol != manifest.provider_symbol
-        or feed.dataset != manifest.source_dataset
+        not feeds
+        or any(m.dataset != manifest.source_dataset for m in feeds)
         or manifest.parser_version != API_PARSERS[manifest.source].PARSER_VERSION
     ):
         raise ValueError("API archive does not match the parser or provider mapping")
@@ -201,7 +236,7 @@ def replay_source(
         observation_start=manifest.observation_start,
         observation_end=manifest.observation_end,
     )
-    return _parse_api(raw, feed, registry)
+    return _parse_resource(raw, feeds, registry)
 
 
 def period_of(record: MarketBar | SeriesObservation) -> date:

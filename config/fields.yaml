@@ -1,4 +1,4 @@
-# Only fields referenced by a dataset become public columns.
+# Shared columns of published datasets. The v2 reader still exposes instrument_id.
 instrument_id: {type: string}
 observation_date: {type: date}
 observation_time: {type: time, nullable: true}

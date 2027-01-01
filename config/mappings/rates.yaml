@@ -24,11 +24,10 @@ us_overnight_rates:
       fields: {observation_date: effectiveDate, rate_pct: percentRate}
       units: {rate_pct: percent}
       series:
-        "525": {instrument_id: RATE_US_SOFR, rate_type: SOFR}
+        "525": {rate_type: SOFR}
     fred:
-      resource: series_observations
       priority: 20
       fields: {observation_date: date, rate_pct: value}
       units: {rate_pct: percent}
       series:
-        SOFR: {instrument_id: RATE_US_SOFR}
+        SOFR: {rate_type: SOFR}

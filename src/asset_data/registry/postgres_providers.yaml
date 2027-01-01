@@ -1,3 +1,4 @@
+# Frozen PostgreSQL inventory for registry sync and rollback.
 providers:
   - provider_id: wind
     name: Wind manual export

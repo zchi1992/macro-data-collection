@@ -8,8 +8,8 @@
 
 | Dataset | Dataset ID | Version | Update frequency |
 |---|---|---|---|
-| [Treasury par yield curve](#treasury-par-yield-curve) | `us_treasury_par_yield_curve` | 2 | Daily on Treasury business days |
-| [Overnight funding rates](#overnight-funding-rates) | `us_overnight_rates` | 2 | Daily on New York Fed publication days |
+| [Treasury par yield curve](#treasury-par-yield-curve) | `us_treasury_par_yield_curve` | 2 | daily |
+| [Overnight funding rates](#overnight-funding-rates) | `us_overnight_rates` | 2 | daily |
 
 #### Treasury par yield curve
 
@@ -45,7 +45,7 @@ The primary key is `observation_date`, `instrument_id`.
 | Instrument | Provider | Resource | Series code | `observation_date` source | `rate_pct` source | Input unit | Priority |
 |---|---|---|---|---|---|---|---|
 | `RATE_US_SOFR` | `ny_fed` | `reference_rates` | `525` | `effectiveDate` | `percentRate` | percent | 1 |
-| `RATE_US_SOFR` | `fred` | `series_observations` | `SOFR` | `date` | `value` | percent | 20 |
+| `RATE_US_SOFR` | `fred` | `SOFR` | `SOFR` | `date` | `value` | percent | 20 |
 
 | Output field | Type | Unit | Nullable | Description |
 |---|---|---|---|---|

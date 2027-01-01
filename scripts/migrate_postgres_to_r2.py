@@ -134,7 +134,13 @@ def _registry(
         mappings=rows(ProviderSymbolConfig, schema.provider_symbols),
     )
     definitions = {
-        (m.instrument_id, m.provider_id, m.provider_symbol, m.dataset): m
+        # SQL stored the FRED endpoint as dataset. Its series ID is the raw resource.
+        (
+            m.instrument_id,
+            m.provider_id,
+            m.provider_symbol,
+            "series_observations" if m.provider_id == "fred" else m.dataset,
+        ): m
         for m in approved.mappings
         if m.transform_json.get("dataset_id") in RELEASE_DATASETS
     }

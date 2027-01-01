@@ -58,13 +58,9 @@ def test_schedule_preview_requires_no_credentials() -> None:
     assert result.exit_code == 0, result.output
     jobs = json.loads(result.stdout)["due"]
     assert {job["task_key"] for job in jobs} == {
-        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_3M/2026-07-01",
-        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_2Y/2026-07-01",
-        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_5Y/2026-07-01",
-        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_10Y/2026-07-01",
-        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_30Y/2026-07-01",
-        "fred/us_overnight_rates/RATE_US_SOFR/2026-06-30",
-        "ny_fed/us_overnight_rates/RATE_US_SOFR/2026-06-30",
+        "us_treasury/us_treasury_par_yield_curve/daily_treasury_yield_curve/2026-07-01",
+        "fred/us_overnight_rates/SOFR/2026-06-30",
+        "ny_fed/us_overnight_rates/reference_rates/2026-06-30",
     }
 
 
@@ -81,12 +77,8 @@ def test_live_schedule_requires_staging_acceptance(monkeypatch) -> None:
 
 def test_schedule_preview_rejects_legacy_only_stream(monkeypatch, tmp_path) -> None:
     config = copytree("config", tmp_path / "config")
-    (config / "schedules.yaml").write_text(
-        "policies: {}\n"
-        "streams:\n"
-        "  - schedule: {provider_id: fred, dataset_id: us_overnight_rates}\n"
-        "    instruments: [EQ_US_SP500]\n"
-    )
+    path = config / "schedules.yaml"
+    path.write_text(path.read_text().replace("[SOFR]", "[EQ_US_SP500]"))
     monkeypatch.setattr("asset_data.cli.app._settings", lambda: Settings(config_root=config))
     result = runner.invoke(app, ["schedule", "preview"])
     assert result.exit_code == EXIT_CONFIG
@@ -103,8 +95,8 @@ def test_offline_fixture_schedule_publishes_both_rates_datasets(monkeypatch) -> 
     assert report["counts"] == {"published": 2}
     assert set(report["dataset_releases"]) == {"us_treasury_par_yield_curve", "us_overnight_rates"}
     assert {item["task_key"] for item in report["items"]} == {
-        "us_treasury/us_treasury_par_yield_curve/RATE_US_TSY_10Y/2026-07-01",
-        "fred/us_overnight_rates/RATE_US_SOFR/2026-06-30",
+        "us_treasury/us_treasury_par_yield_curve/daily_treasury_yield_curve/2026-07-01",
+        "fred/us_overnight_rates/SOFR/2026-06-30",
     }
     funding = ReleaseCatalog(store).resolve("us_overnight_rates")
     rows = [row for file in funding.files for row in read_records(store, file)]
@@ -150,6 +142,15 @@ def test_ingest_collect_publishes_mapped_dataset(staging) -> None:
     assert result.exit_code == 0, result.output
     release = ReleaseCatalog(staging).resolve("us_overnight_rates")
     assert json.loads(result.stdout)["release_id"] == release.release_id
+
+
+def test_ingest_collect_accepts_resource_without_instrument(staging) -> None:
+    command = _ingest_command("us_treasury", "daily_treasury_yield_curve")
+    command[command.index("--instrument")] = "--resource"
+    result = runner.invoke(app, command)
+    assert result.exit_code == 0, result.output
+    release = ReleaseCatalog(staging).resolve("us_treasury_par_yield_curve")
+    assert sum(file.row_count for file in release.files) == 5
 
 
 def test_ingest_collect_rejects_legacy_only_mapping(staging) -> None:

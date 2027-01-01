@@ -14,6 +14,38 @@ applications with shared, consistent and traceable datasets. Consumers can
 access the latest data, reproduce a specific dataset version and retrieve
 information as it was known at a historical point in time.
 
+## Configuration ownership
+
+**Give each setting one purpose and one owner.** Add a key only when a
+consumer uses it to change behavior, validate input or describe a public
+contract. Reference the owner by ID. Remove redundant declarations that
+could disagree with the request, parser or dataset definition.
+
+| Question | Owner |
+|---|---|
+| Which raw tables or series can we request? | [Provider files](../config/providers) group bare resource IDs by HTTP endpoint. |
+| When do we poll and retry? | [Schedules](../config/schedules.yaml) group provider and resource references by calendar, timing and collection frequency. |
+| What does a published row mean? | [Datasets](../config/datasets/rates.yaml) own observation frequency, business keys and columns. The [field dictionary](../config/fields.yaml) defines reusable column types. |
+| How do source values become those columns? | [Mappings](../config/mappings/rates.yaml) select fields, units, dimensions and priorities. Python parsers implement transformations. |
+| Where do readers find descriptions? | The [data dictionary](datasets/index.md) combines the schema and mappings with [reader notes](datasets/descriptions.yaml). |
+
+A resource is a provider's raw dataset. An endpoint is the interface used
+to fetch it. FRED's `series_observations` endpoint takes one series per
+request. `SOFR` and `DGS10` therefore have separate raw keys. The FRED
+`series` keys in a mapping reference those resource IDs directly. Treasury
+returns all maturities in one table. A new tenor on that table needs a column
+mapping and coverage checks, with no extra HTTP job.
+
+Use `file_type: json` to request JSON from FRED. Omit `response_format`.
+The parser owns decoding and the archive records the actual HTTP content type,
+including unexpected responses. Credentials come from runtime settings.
+
+The current scheduler supports daily targets on the configured calendar.
+Declaring a resource alone never activates it. The rates publisher needs
+one unambiguous dataset per scheduled resource. The three active resources
+are Treasury's nominal curve, NY Fed reference rates and FRED SOFR.
+WindPy collection requires a local terminal and remains deferred.
+
 ## Data Flow
 
 ### Collection and publication
@@ -39,9 +71,11 @@ flowchart TD
 The provider identifies its `resource` before making a request. Archive each
 response under `raw/{provider}/{resource}/ingest_date=YYYY-MM-DD/{run_id}/{sha256}`
 using the UTC capture date. Keep the capture time, sanitized request parameters,
-content type and digest in the capture metadata. One capture can supply several
-datasets. Renaming an output leaves the raw key unchanged. No dataset definition
-is required to archive an unexpected response.
+content type and digest in the capture metadata. Renaming an output leaves the raw key unchanged.
+Pin the source mappings for replay. A single capture can supply several
+mapped columns. Archive even unexpected responses before attempting to decode them.
+The target design also allows multiple datasets to reuse a capture. The
+current scheduler limits each resource to one publication target.
 
 ### Reading a release
 
@@ -56,22 +90,37 @@ flowchart TD
 
 ## Code Map
 
+For R2 review, follow `metadata/providers.py` → `pipeline/planner.py` →
+`pipeline/runtime.py` → `pipeline/sources.py` → `providers/api.py`.
+The HTTP hook saves bytes through `release/archive.py`. The parsers in
+`process/parsers/` read the stored input, then validation and publication
+produce the release read by `quant_data_client`.
+
+The v2 rates projection still produces `instrument_id` for existing readers.
+Resource jobs and new raw manifests use provider resource identities.
+PostgreSQL retains its own frozen provider and instrument files in
+`asset_data/registry/`, legacy adapters and `asset_data_client`.
+The `ingestion/`, `quality/` and older orchestration imports support
+existing callers. The target package names `qdp` and `qdp_client` and the
+derived measure pipeline remain future work.
+
 ```text
 .
 ├── .github/workflows/
 ├── config/
 │   ├── datasets/
 │   ├── fields.yaml
-│   ├── providers.yaml
+│   ├── providers/
 │   ├── schedules.yaml
-│   ├── check_rules.yaml
+│   ├── quality_rules.yaml
 │   └── mappings/
 ├── docs/
 │   └── datasets/
 ├── scripts/
 ├── src/
-│   ├── qdp/
+│   ├── asset_data/
 │   │   ├── metadata/
+│   │   │   ├── providers.py
 │   │   │   ├── models.py
 │   │   │   ├── registry.py
 │   │   │   ├── mappings.py
@@ -79,8 +128,7 @@ flowchart TD
 │   │   │   └── manifests.py
 │   │   ├── providers/
 │   │   ├── process/
-│   │   │   ├── parsers/
-│   │   │   └── derive/
+│   │   │   └── parsers/
 │   │   ├── validate/
 │   │   ├── pipeline/
 │   │   ├── release/
@@ -89,7 +137,7 @@ flowchart TD
 │   │   ├── cli/
 │   │   ├── settings.py
 │   │   └── observability.py
-│   └── qdp_client/
+│   └── quant_data_client/
 └── tests/
 ```
 

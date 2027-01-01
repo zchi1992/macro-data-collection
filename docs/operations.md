@@ -106,11 +106,21 @@ bucket, set `ASSET_DATA_R2_STAGING_ACCEPTED=true`. Manual collection writes
 at the bucket root. Use separate credentials for the legacy service.
 
 ```bash
-uv run asset-data ingest collect --provider ny_fed --instrument RATE_US_SOFR \
+uv run asset-data ingest collect --provider ny_fed --resource reference_rates \
   --start 2026-07-01 --end 2026-07-02
-uv run asset-data ingest collect --provider us_treasury --instrument RATE_US_TSY_10Y \
+uv run asset-data ingest collect --provider us_treasury --resource daily_treasury_yield_curve \
   --start 2026-07-01 --end 2026-07-02
 ```
+
+Each resource uses the endpoint in [providers](../config/providers). The Treasury
+request collects all mapped tenors. FRED SOFR captures now use `raw/fred/SOFR/`.
+The legacy `--instrument` option remains available for a single mapped series.
+Use only one selector per command.
+
+Schedule state is keyed by `provider_id/dataset_id/resource_id`. A new key starts
+at the current target. Pause old writers and reconcile any outstanding gaps with
+manual date-range collections before resuming. Keep prior checkpoints and pinned
+archives for rollback. Never copy one tenor's checkpoint to the whole curve.
 
 Each command prints the dataset ID, release ID and report key. A run report
 records each source's attempt in that run. Release outcomes track the most

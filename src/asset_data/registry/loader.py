@@ -28,7 +28,7 @@ def load_registry(config_root: Path) -> Registry:
     """Load the frozen SQL seed independently of current dataset admission."""
     seed = read_document(Path(__file__).with_name("postgres_seed.yaml"))
     registry = Registry(
-        providers=read_document(config_root / "providers.yaml")["providers"],
+        providers=read_document(Path(__file__).with_name("postgres_providers.yaml"))["providers"],
         instruments=seed["instruments"],
         mappings=seed["mappings"],
     )

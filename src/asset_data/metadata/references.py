@@ -12,7 +12,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from asset_data.metadata.mappings import Dimensions, iter_sources
 from asset_data.metadata.models import DatasetDefinition
-from asset_data.metadata.registry import CURVE, FUNDING, read_document
+from asset_data.metadata.providers import Provider, load_providers
+from asset_data.metadata.registry import CURVE, FUNDING
+
+# Preserve display labels in the release snapshot consumed by get_series_history.
+_PROVIDER_LABELS = {
+    "ny_fed": "Federal Reserve Bank of New York",
+    "fred": "Federal Reserve Bank of St. Louis FRED/ALFRED",
+    "us_treasury": "U.S. Department of the Treasury",
+}
 
 
 class ProviderConfig(BaseModel):
@@ -95,6 +103,16 @@ class SourceReferences(BaseModel):
         serialized = json.dumps(self.model_dump(mode="json"), sort_keys=True)
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
 
+    def resource_mappings(self, provider: str, resource: str) -> list[ProviderSymbolConfig]:
+        matches = [
+            m
+            for m in self.mappings
+            if m.enabled and m.provider_id == provider and m.dataset == resource
+        ]
+        if not matches:
+            raise ValueError(f"No admitted mapping for {provider}/{resource}")
+        return matches
+
     def mapping_for(
         self, instrument_id: str, provider_id: str | None = None
     ) -> ProviderSymbolConfig:
@@ -126,8 +144,12 @@ def _rate_instrument(definition: DatasetDefinition, point: Dimensions) -> Instru
         name = f"U.S. Treasury {number}-{'Month' if months else 'Year'}"
         label = f"美国国债{number}{'个月' if months else '年'}"
         kind = "government_yield"
-    elif definition.dataset_id == FUNDING and point.instrument_id and point.tenor is None:
-        identifier = point.instrument_id
+    elif (
+        definition.dataset_id == FUNDING
+        and not point.tenor
+        and (point.instrument_id or point.rate_type)
+    ):
+        identifier = point.instrument_id or f"RATE_US_{point.rate_type}"
         label = identifier.removeprefix("RATE_US_")
         name = "Secured Overnight Financing Rate" if label == "SOFR" else label
         kind = "reference_rate"
@@ -146,13 +168,22 @@ def _rate_instrument(definition: DatasetDefinition, point: Dimensions) -> Instru
     )
 
 
-def load_references(config_root: Path) -> SourceReferences:
+def load_references(
+    config_root: Path, providers: dict[str, Provider] | None = None
+) -> SourceReferences:
     """Compile the selected mappings into the existing immutable snapshot format."""
+    if providers is None:
+        providers = load_providers(config_root)
     instruments: dict[str, InstrumentConfig] = {}
     mappings: list[ProviderSymbolConfig] = []
     seen: set[tuple[str, str]] = set()
     for definition, provider, source in iter_sources(config_root):
         for code, point in source.coordinates(definition).items():
+            resource = source.resource or code
+            if provider != "wind":
+                if provider not in providers:
+                    raise ValueError(f"Unknown provider {provider}")
+                providers[provider].endpoint_for(resource)
             instrument = _rate_instrument(definition, point)
             identifier = instrument.instrument_id
             if (identifier, provider) in seen:
@@ -168,9 +199,9 @@ def load_references(config_root: Path) -> SourceReferences:
                 "fields": source.fields,
                 "units": source.units,
             }
-            if (provider == "ny_fed") != (point.rate_type is not None):
-                raise ValueError("Only NY Fed series require a rate_type selector")
-            if point.rate_type:
+            if provider == "ny_fed":
+                if not point.rate_type:
+                    raise ValueError("NY Fed series require a rate_type selector")
                 transform["rate_type"] = point.rate_type
             if point.tenor:
                 transform["tenor"] = point.tenor
@@ -180,14 +211,24 @@ def load_references(config_root: Path) -> SourceReferences:
                 ProviderSymbolConfig(
                     instrument_id=identifier,
                     provider_id=provider,
-                    dataset=source.resource,
+                    dataset=resource,
                     provider_symbol=code,
                     priority=source.priority,
                     transform_json=transform,
                 )
             )
     registry = SourceReferences(
-        providers=read_document(config_root / "providers.yaml")["providers"],
+        providers=[
+            ProviderConfig(
+                provider_id=p.provider_id,
+                name=_PROVIDER_LABELS.get(p.provider_id, p.provider_id),
+                base_url=p.base_url,
+                auth_type=p.auth.type if p.auth else "none",
+                license_note=p.license_note,
+            )
+            for p in providers.values()
+        ]
+        + [ProviderConfig(provider_id="wind", name="Wind manual export", enabled=False)],
         instruments=list(instruments.values()),
         mappings=mappings,
     )

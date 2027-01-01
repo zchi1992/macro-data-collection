@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"
+      xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"
+      xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices">
+  <entry>
+    <content type="application/xml">
+      <m:properties>
+        <d:NEW_DATE m:type="Edm.DateTime">2026-07-01T00:00:00</d:NEW_DATE>
+        <d:BC_3MONTH m:type="Edm.Double">3.60</d:BC_3MONTH>
+        <d:BC_2YEAR m:type="Edm.Double">3.75</d:BC_2YEAR>
+        <d:BC_5YEAR m:type="Edm.Double">4.00</d:BC_5YEAR>
+        <d:BC_30YEAR m:type="Edm.Double">4.70</d:BC_30YEAR>
+        <d:BC_10YEAR m:type="Edm.Double">4.25</d:BC_10YEAR>
+      </m:properties>
+    </content>
+  </entry>
+</feed>

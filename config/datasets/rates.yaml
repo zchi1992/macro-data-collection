@@ -2,7 +2,7 @@ us:
   us_treasury_par_yield_curve:
     version: 2
     name: Treasury par yield curve
-    frequency: Daily on Treasury business days
+    frequency: daily
     primary_key: [observation_date, tenor]
     fields:
       instrument_id: {ref: instrument_id}
@@ -17,7 +17,7 @@ us:
   us_overnight_rates:
     version: 2
     name: Overnight funding rates
-    frequency: Daily on New York Fed publication days
+    frequency: daily
     primary_key: [observation_date, instrument_id]
     fields:
       instrument_id: {ref: instrument_id}

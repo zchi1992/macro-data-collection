@@ -28,7 +28,7 @@ def due_groups(now: datetime, path: Path = Path("config/schedules.yaml")) -> Due
         policy = DatasetSchedule(
             provider_id=name,
             dataset_id=name,
-            instrument_id=name,
+            resource_id=name,
             **policies[name],
         )
         return in_release_window(now, policy)

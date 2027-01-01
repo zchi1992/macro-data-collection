@@ -11,11 +11,19 @@ import httpx
 
 from asset_data.metadata.manifests import CaptureFile, DatasetRelease, SourceOutcome
 from asset_data.metadata.models import DatasetDefinition
+from asset_data.metadata.providers import load_providers
 from asset_data.metadata.references import load_references
 from asset_data.metadata.registry import DatasetRegistry
 from asset_data.pipeline.freshness import SourceAttempt, SourceFreshness
 from asset_data.pipeline.revisions import ReleaseWindow, Row
-from asset_data.pipeline.sources import ApiInput, FileInput, period_of, read_source
+from asset_data.pipeline.sources import (
+    ApiInput,
+    FileInput,
+    ResourceInput,
+    input_mappings,
+    period_of,
+    read_source,
+)
 from asset_data.release.archive import Evidence
 from asset_data.release.catalog import ReleaseCatalog
 from asset_data.release.publication import build_release
@@ -30,7 +38,7 @@ from asset_data.validate.checks import QualityEngine, load_quality_rules
 if TYPE_CHECKING:
     from asset_data.pipeline.planner import PlannedJob
 
-__all__ = ["ApiInput", "CollectionRunner", "FileInput", "IngestionFailed"]
+__all__ = ["ApiInput", "CollectionRunner", "FileInput", "IngestionFailed", "ResourceInput"]
 
 
 class IngestionFailed(RuntimeError):
@@ -53,7 +61,8 @@ class CollectionRunner:
         self.datasets = DatasetRegistry(settings.config_root)
         self.catalog = ReleaseCatalog(store, self.datasets)
         self.settings = settings
-        self.registry = load_references(settings.config_root)
+        self.providers = load_providers(settings.config_root)
+        self.registry = load_references(settings.config_root, self.providers)
         self.quality = QualityEngine(
             load_quality_rules(settings.config_root / "quality_rules.yaml")
         )
@@ -80,7 +89,7 @@ class CollectionRunner:
         try:
             release = self.ingest(
                 job.dataset_id,
-                [ApiInput(job.provider_id, job.instrument_id)],
+                [ResourceInput(job.provider_id, job.resource_id)],
                 job.start,
                 job.target_period,
                 run_id,
@@ -136,7 +145,7 @@ class CollectionRunner:
             return None
 
     def _contract(
-        self, dataset_id: str, sources: Sequence[ApiInput | FileInput]
+        self, dataset_id: str, sources: Sequence[ApiInput | ResourceInput | FileInput]
     ) -> DatasetDefinition:
         """All contributors to a snapshot must agree on its file schema."""
         versions: set[int] = set()
@@ -146,16 +155,17 @@ class CollectionRunner:
                     versions.add(source.mapping.contract_version)
                 continue
             try:
-                mapping = self.registry.mapping_for(source.instrument_id, source.provider_id)
+                mappings = input_mappings(source, self.registry)
             except KeyError:
                 # read_source records individual failures alongside eligible peers.
                 continue
-            ref = mapping.transform_json
-            if ref.get("dataset_id") == dataset_id:
-                version = ref.get("version")
-                if type(version) is not int or version < 1:
-                    raise ValueError("Invalid mapped contract version")
-                versions.add(version)
+            for mapping in mappings:
+                ref = mapping.transform_json
+                if ref.get("dataset_id") == dataset_id:
+                    version = ref.get("version")
+                    if type(version) is not int or version < 1:
+                        raise ValueError("Invalid mapped contract version")
+                    versions.add(version)
         if len(versions) != 1:
             raise ValueError(f"Expected one admitted contract version for {dataset_id}")
         return self.datasets.get_dataset(dataset_id, versions.pop())
@@ -163,7 +173,7 @@ class CollectionRunner:
     def ingest(
         self,
         dataset_id: str,
-        sources: Sequence[ApiInput | FileInput],
+        sources: Sequence[ApiInput | ResourceInput | FileInput],
         start: date,
         end: date,
         run_id: str,
@@ -192,6 +202,12 @@ class CollectionRunner:
                 "wind-file-v1",
                 source.mapping.version if isinstance(source, FileInput) else self.registry.version,
             )
+            if isinstance(source, FileInput):
+                ids = sorted(set(source.mapping.symbols.values()))
+            elif isinstance(source, ApiInput):
+                ids = [source.instrument_id]
+            else:
+                ids = [m.instrument_id for m in input_mappings(source, self.registry)]
             details: dict[str, Any] = dict(
                 status="success",
                 source=provider,
@@ -199,9 +215,7 @@ class CollectionRunner:
                 period_start=start.isoformat(),
                 target_period=end.isoformat(),
                 instrument_id=source.instrument_id if isinstance(source, ApiInput) else None,
-                instruments=[source.instrument_id]
-                if isinstance(source, ApiInput)
-                else sorted(set(source.mapping.symbols.values())),
+                instruments=ids,
                 run_id=run_id,
                 attempted_at=(now if self.fixture else datetime.now(UTC)).isoformat(),
                 rows_received=0,
@@ -218,6 +232,7 @@ class CollectionRunner:
                     evidence,
                     self.registry,
                     self.settings,
+                    self.providers,
                     start,
                     end,
                     now,
@@ -233,6 +248,10 @@ class CollectionRunner:
                     raise ValueError("Export includes periods outside the selected window")
                 if not records or (task_key and not any(period_of(r) == end for r in records)):
                     raise ValueError("Provider has no observation for the requested target period")
+                if isinstance(source, ResourceInput) and task_key:
+                    observed = {r.instrument_id for r in records if period_of(r) == end}
+                    if observed != set(ids):
+                        raise ValueError("Incomplete resource for target period")
                 if evidence.captured_at is None:
                     raise ValueError("Raw evidence missing for parsed records")
                 rows[provider] = validate_batch(

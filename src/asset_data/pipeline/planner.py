@@ -3,14 +3,13 @@
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, cast
+from typing import Annotated, Any, Literal, Self
 from zoneinfo import ZoneInfo
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from asset_data.metadata.references import ProviderSymbolConfig, load_references
-from asset_data.metadata.registry import DatasetRegistry
+from asset_data.metadata.registry import DatasetRegistry, read_document
 from asset_data.utils.calendars import is_session, session_close, shift_session
 
 DAY = timedelta(days=1)
@@ -18,12 +17,10 @@ Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$")]
 JobStatus = Literal["due", "waiting", "skipped", "retry"]
 
 
-class DatasetSchedule(BaseModel):
+class _Timing(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    provider_id: Identifier
-    dataset_id: Identifier
-    instrument_id: Identifier
+    frequency: Literal["daily"] = "daily"
     timezone: str = "UTC"
     calendar: str = "24/7"
     earliest_check: time = time(0)
@@ -37,23 +34,28 @@ class DatasetSchedule(BaseModel):
     lookback_days: Annotated[int, Field(ge=0, le=366)] = 7
     catchup_limit: Annotated[int, Field(ge=1, le=366)] = 7
 
+
+class DatasetSchedule(_Timing):
+    provider_id: Identifier
+    dataset_id: Identifier
+    resource_id: Identifier
+
     @property
     def key(self) -> str:
-        return f"{self.provider_id}/{self.dataset_id}/{self.instrument_id}"
+        return f"{self.provider_id}/{self.dataset_id}/{self.resource_id}"
 
 
-class _StreamGroup(BaseModel):
-    schedule: dict[str, Any]
-    instruments: list[str]
+class _StreamGroup(_Timing):
+    resources: dict[Identifier, list[Identifier]] = Field(min_length=1)
 
 
-class ScheduleConfig(BaseModel):
-    streams: list[_StreamGroup]
+class ScheduleConfig(BaseModel, extra="forbid"):
+    schedules: dict[Identifier, _StreamGroup] = Field(min_length=1)
     policies: dict[str, dict[str, Any]]
 
     @classmethod
     def from_yaml(cls, path: Path) -> Self:
-        return cls.model_validate(cast(object, yaml.safe_load(path.read_text(encoding="utf-8"))))
+        return cls.model_validate(read_document(path))
 
 
 def mapped_dataset(mapping: ProviderSymbolConfig, datasets: DatasetRegistry) -> str:
@@ -61,24 +63,33 @@ def mapped_dataset(mapping: ProviderSymbolConfig, datasets: DatasetRegistry) -> 
     dataset_id = mapping.transform_json.get("dataset_id")
     version = mapping.transform_json.get("version")
     if not isinstance(dataset_id, str) or type(version) is not int:
-        raise ValueError(f"No admitted dataset for {mapping.provider_id}/{mapping.instrument_id}")
+        raise ValueError(f"No admitted dataset for {mapping.provider_id}/{mapping.dataset}")
     return datasets.get_dataset(dataset_id, version).dataset_id
 
 
 def load_schedules(path: Path) -> list[DatasetSchedule]:
-    schedules = [
-        DatasetSchedule(**group.schedule, instrument_id=instrument)
-        for group in ScheduleConfig.from_yaml(path).streams
-        for instrument in group.instruments
-    ]
-    if len({item.key for item in schedules}) != len(schedules):
-        raise ValueError("duplicate schedule stream")
     references = load_references(path.parent)
     datasets = DatasetRegistry(path.parent)
-    for item in schedules:
-        mapping = references.mapping_for(item.instrument_id, item.provider_id)
-        if mapped_dataset(mapping, datasets) != item.dataset_id:
-            raise ValueError(f"Schedule differs from admitted mapping for {item.key}")
+    schedules: list[DatasetSchedule] = []
+    for group in ScheduleConfig.from_yaml(path).schedules.values():
+        for provider, resources in group.resources.items():
+            if not resources or provider == "wind":
+                raise ValueError(f"Expected HTTP resources for {provider}")
+            for resource in resources:
+                mappings = references.resource_mappings(provider, resource)
+                targets = {mapped_dataset(m, datasets) for m in mappings}
+                if len(targets) != 1:
+                    raise ValueError(f"Ambiguous publication for {provider}/{resource}")
+                schedules.append(
+                    DatasetSchedule(
+                        provider_id=provider,
+                        resource_id=resource,
+                        dataset_id=targets.pop(),
+                        **group.model_dump(exclude={"resources"}),
+                    )
+                )
+    if len({item.key for item in schedules}) != len(schedules):
+        raise ValueError("duplicate schedule stream")
     return schedules
 
 
@@ -102,7 +113,7 @@ class ScheduleState(BaseModel):
 class PlannedJob(BaseModel):
     provider_id: str
     dataset_id: str
-    instrument_id: str
+    resource_id: str
     target_period: date
     start: date
     task_key: str
@@ -229,7 +240,7 @@ def plan_due_jobs(
                 PlannedJob(
                     provider_id=schedule.provider_id,
                     dataset_id=schedule.dataset_id,
-                    instrument_id=schedule.instrument_id,
+                    resource_id=schedule.resource_id,
                     target_period=period,
                     start=period - timedelta(days=schedule.lookback_days),
                     task_key=f"{schedule.key}/{period.isoformat()}",

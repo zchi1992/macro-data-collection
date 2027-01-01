@@ -83,10 +83,10 @@ def repair_after_rollback(
         if current.release_id == restored_release:
             discarded = False
         for task_key in current.task_keys:
-            provider, dataset, instrument, target = task_key.split("/")
+            provider, dataset, resource, target = task_key.split("/")
             if dataset != dataset_id:
                 raise ValueError("Task key and release dataset differ")
-            stream_key = f"{provider}/{dataset}/{instrument}"
+            stream_key = f"{provider}/{dataset}/{resource}"
             day = date.fromisoformat(target)
             if discarded:
                 missing.setdefault(stream_key, {})[day] = current.created_at
@@ -103,10 +103,8 @@ def repair_after_rollback(
     for key, periods in missing.items():
         if not periods:
             continue
-        provider, dataset, instrument = key.split("/")
-        schedule = DatasetSchedule(
-            provider_id=provider, dataset_id=dataset, instrument_id=instrument
-        )
+        provider, dataset, resource = key.split("/")
+        schedule = DatasetSchedule(provider_id=provider, dataset_id=dataset, resource_id=resource)
         stream = checkpoints.load([schedule]).streams[key]
         stream.checkpoint = confirmed.get(key)
         for day, at in periods.items():
