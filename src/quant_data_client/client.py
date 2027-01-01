@@ -408,7 +408,7 @@ def _rank_sources(
     )
     by_fact: dict[tuple[Any, ...], Row] = {}
     for row in rows:
-        fact = tuple(row[n] for n in contract.primary_key)
+        fact = tuple(row[n] for n in contract.business_key)
         row["vintage_rank" if vintage else "source_rank"] = 1
         by_fact.setdefault(fact, row)
     ordered = sorted(

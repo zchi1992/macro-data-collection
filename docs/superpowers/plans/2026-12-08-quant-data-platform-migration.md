@@ -280,7 +280,7 @@ questions. Use views or derived datasets for later combinations and splits.
 Group definitions by economic category in `config/datasets/<category>.yaml`.
 Use region and dataset ID as successive keys. Parent directories are optional.
 Keep dataset and field descriptions in `docs/datasets/descriptions.yaml`.
-Declare each dataset's name, version, frequency, primary key, fields and units. Reference
+Declare each dataset's name, version, frequency, business key, fields and units. Reference
 `config/fields.yaml` explicitly where appropriate. Document source evidence in
 `docs/source_matrix.md`. Rebuild the dictionary using
 `uv run python scripts/generate_dataset_dictionary.py > docs/datasets/index.md`.
@@ -404,7 +404,7 @@ change. Earlier passing fixtures remain useful without closing live checks.
 4. Replace the collection, schedule, release and reader dependencies on the
    global instrument file. Preserve the SQL import path and old reference
    snapshots until their consumers move. Store equity universes and bond terms
-   as domain data. Retain the v1 `instrument_id` and primary keys.
+   as domain data. Retain the v1 `instrument_id` and business keys.
 5. Run `uv run pytest tests/unit/test_mappings.py tests/unit/test_architecture.py tests/unit/test_dataset_contracts.py tests/unit/test_registry.py`.
    Regenerate the dictionary, check the source of each public field and read
    an earlier v1 release. Commit the mapping loader and its tests together.

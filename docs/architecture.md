@@ -143,6 +143,10 @@ derived measure pipeline remain future work.
 
 ## Architecture Invariants
 
+- **Observation identity.** Each standardized dataset declares a `business_key`.
+  For a Treasury curve, the date and tenor identify one observation. Multiple
+  providers and revisions can share that key. The reader returns one eligible
+  value per key at the requested cutoff.
 - **Dataset design.** Start with the economic question consumers need to answer.
   Use Kimball's distinction between dimensions and measures. Follow Tidy Data
   principles by giving each type of observational unit its own table, each

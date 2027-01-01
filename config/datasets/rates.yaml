@@ -3,7 +3,7 @@ us:
     version: 2
     name: Treasury par yield curve
     frequency: daily
-    primary_key: [observation_date, tenor]
+    business_key: [observation_date, tenor]
     fields:
       instrument_id: {ref: instrument_id}
       observation_date: {ref: observation_date}
@@ -18,7 +18,7 @@ us:
     version: 2
     name: Overnight funding rates
     frequency: daily
-    primary_key: [observation_date, instrument_id]
+    business_key: [observation_date, instrument_id]
     fields:
       instrument_id: {ref: instrument_id}
       observation_date: {ref: observation_date}

@@ -31,11 +31,11 @@ def test_dataset_registry_resolves_shared_fields_without_instruments(tmp_path):
     assert "description" not in curve.model_dump_json()
     assert "description" not in funding.model_dump_json()
     assert curve.fields["yield_pct"].unit == funding.fields["rate_pct"].unit == "percent"
-    assert curve.primary_key == ["observation_date", "tenor"]
-    assert funding.primary_key == ["observation_date", "instrument_id"]
+    assert curve.business_key == ["observation_date", "tenor"]
+    assert funding.business_key == ["observation_date", "instrument_id"]
     for definition in [curve, funding]:
         assert {"curve_id", "provider", "provider_code", "unit"}.isdisjoint(definition.fields)
-        assert definition.business_key == definition.primary_key
+        assert definition.source_key == [*definition.business_key, "provider"]
     curve.fields.clear()
     assert registry.get_dataset(CURVE, 2).fields
     for name, version in [(CURVE, 1), ("market_bars", 1), ("series_observations", 1)]:
@@ -52,7 +52,7 @@ def test_invalid_definitions_are_rejected(tmp_path, bad):
     if bad == "typo":
         doc["us"][FUNDING]["fields"]["instrument_id"] = {"ref": "typo"}
     if bad == "key":
-        doc["us"][FUNDING]["primary_key"] = ["release_at"]
+        doc["us"][FUNDING]["business_key"] = ["release_at"]
     if bad == "duplicate":
         path = path.parent / "nested" / path.name
         path.parent.mkdir()
@@ -157,7 +157,7 @@ def test_new_structure_cannot_reuse_published_version(tmp_path):
     copytree("config", root)
     path = root / "datasets/rates.yaml"
     doc = yaml.safe_load(path.read_text())
-    doc["us"][FUNDING]["primary_key"] = ["observation_date"]
+    doc["us"][FUNDING]["business_key"] = ["observation_date"]
     path.write_text(yaml.safe_dump(doc, sort_keys=False))
     changed = CollectionRunner(store, Settings(config_root=root), fixture=True)
     with pytest.raises(ValueError, match="new version"):
@@ -189,10 +189,27 @@ def test_repeated_key_in_category_cannot_hide_a_dataset(tmp_path):
         DatasetRegistry(tmp_path / "config")
 
 
+def test_legacy_key_is_read_but_only_business_key_is_written():
+    from asset_data.metadata.manifests import DatasetRelease
+    from asset_data.metadata.models import DatasetDefinition
+
+    snapshot = DatasetRegistry().get_dataset(CURVE).model_dump()
+    snapshot["primary_key"] = snapshot.pop("business_key")
+    release = DatasetRelease.model_validate(
+        dict(dataset_id=CURVE, release_id="old", files=[], contract_snapshot=snapshot)
+    )
+    current = release.model_dump()["contract_snapshot"]
+    assert current["business_key"] == ["observation_date", "tenor"]
+    assert "primary_key" not in current
+    with pytest.raises(ValueError, match="primary_key"):
+        DatasetDefinition.model_validate(snapshot | {"business_key": ["tenor"]})
+
+
 def test_older_v1_snapshots_with_prose_are_readable():
     from asset_data.metadata.manifests import DatasetRelease
 
     snapshot = DatasetRegistry().get_dataset(FUNDING).model_dump()
+    snapshot["primary_key"] = snapshot.pop("business_key")
     snapshot["version"] = 1
     for name in ("provider", "provider_code", "unit"):
         snapshot["fields"][name] = {"type": "string"}

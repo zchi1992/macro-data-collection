@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from asset_data.settings import get_settings
 
@@ -34,19 +34,18 @@ class DatasetDefinition(BaseModel):
     # Accept notes from early v1 manifests without publishing them again.
     description: str | None = Field(default=None, exclude=True)
     frequency: str
-    primary_key: list[str] = Field(min_length=1)
+    # Older pinned releases used primary_key. Only accept that spelling on input.
+    business_key: list[str] = Field(
+        min_length=1, validation_alias=AliasChoices("business_key", "primary_key")
+    )
     fields: dict[str, FieldSpec]
     partition: PartitionPolicy = Field(default_factory=PartitionPolicy)
     config_root: Path = Field(default_factory=lambda: default_config_root(), exclude=True)
 
     @property
-    def business_key(self) -> list[str]:
-        return list(self.primary_key)
-
-    @property
     def source_key(self) -> list[str]:
         """Track revisions separately until the reader applies mapping priority."""
-        return [*self.primary_key, "provider"]
+        return [*self.business_key, "provider"]
 
     @property
     def source_fields(self) -> dict[str, FieldSpec]:

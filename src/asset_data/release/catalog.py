@@ -206,7 +206,7 @@ class ReleaseCatalog(ReleaseReader):
         if old.version != new.version:
             raise ValueError("Migrate history into an isolated prefix before changing version")
         if (
-            old.primary_key != new.primary_key
+            old.business_key != new.business_key
             or old.storage_fields.keys() != new.storage_fields.keys()
         ):
             raise ValueError("Dataset structure changed without a new version")

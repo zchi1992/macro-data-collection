@@ -15,7 +15,7 @@
 
 Compare nominal US Treasury par yields across maturities. Missing tenors have no row.
 
-The primary key is `observation_date`, `tenor`.
+The business key is `observation_date`, `tenor`.
 
 | Instrument | Provider | Resource | Series code | `observation_date` source | `yield_pct` source | Input unit | Priority |
 |---|---|---|---|---|---|---|---|
@@ -40,7 +40,7 @@ The primary key is `observation_date`, `tenor`.
 
 Track the Secured Overnight Financing Rate (SOFR) by effective date. The New York Fed normally publishes it around 08:00 Eastern time on the next business day.
 
-The primary key is `observation_date`, `instrument_id`.
+The business key is `observation_date`, `instrument_id`.
 
 | Instrument | Provider | Resource | Series code | `observation_date` source | `rate_pct` source | Input unit | Priority |
 |---|---|---|---|---|---|---|---|
@@ -60,7 +60,7 @@ The primary key is `observation_date`, `instrument_id`.
 ## Query parameters
 
 Use `client.get_dataset(dataset_id, ...)` to read a pandas DataFrame.
-For each primary key, the client selects the eligible source with the lowest
+For each business key, the client selects the eligible source with the lowest
 priority number. The source tables above describe the mappings. Each measure
 has its own unit in the field table.
 Both datasets follow business calendars. Holidays can leave gaps.

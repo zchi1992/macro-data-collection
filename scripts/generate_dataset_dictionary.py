@@ -49,7 +49,7 @@ def _tables(
             f"| [{dataset.name}](#{anchor}) | `{dataset.dataset_id}` | "
             f"{dataset.version} | {dataset.frequency} |"
         )
-        key = ", ".join(f"`{name}`" for name in dataset.primary_key)
+        key = ", ".join(f"`{name}`" for name in dataset.business_key)
         details.extend(
             [
                 "",
@@ -57,7 +57,7 @@ def _tables(
                 "",
                 notes["datasets"][dataset.dataset_id],
                 "",
-                f"The primary key is {key}.",
+                f"The business key is {key}.",
                 "",
                 "| Instrument | Provider | Resource | Series code | `observation_date` source "
                 f"| `{dataset.measure}` source | Input unit | Priority |",

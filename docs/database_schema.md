@@ -10,6 +10,11 @@ before validation. Public columns, keys and units appear in the
 date and tenor. SOFR uses observation date and instrument ID. Storage also
 distinguishes providers, official vintages and capture times.
 
+`business_key` identifies one observation across sources and revisions.
+The reader accepts the former spelling `primary_key` in pinned definitions.
+New manifests and `describe_dataset()` use `business_key`. Upgrade readers
+before writing new releases. The key fields and Parquet columns are unchanged.
+
 The [source mappings](../config/mappings/rates.yaml) specify how to read each
 feed. The release pins its resolved mappings, including input columns, input
 units and source priorities. Changes to these rules affect new captures.
@@ -32,7 +37,7 @@ measure declares its own unit in the definition and dictionary. Files group
 observations by source mapping within each date partition. The Parquet footer
 records the provider and code once per file. These values are covered by the
 file digest. The reader uses the pinned mapping priorities to return one
-eligible observation per primary key. Earlier v1 releases retain their
+eligible observation per business key. Earlier v1 releases retain their
 original columns when read by ID.
 
 The public field `quality_flags` contains distinct warning IDs. Detailed findings stay

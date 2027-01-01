@@ -1,7 +1,7 @@
 ## Query parameters
 
 Use `client.get_dataset(dataset_id, ...)` to read a pandas DataFrame.
-For each primary key, the client selects the eligible source with the lowest
+For each business key, the client selects the eligible source with the lowest
 priority number. The source tables above describe the mappings. Each measure
 has its own unit in the field table.
 Both datasets follow business calendars. Holidays can leave gaps.
