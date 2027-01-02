@@ -66,6 +66,9 @@ those two datasets.
 
 ## Progress
 
+- [x] (2027-01-02) Grouped R2 commands in one module. Verified the manual
+  command name, schedule preview and checkpoint isolation.
+
 - [x] (2027-01-02) Moved R2 acceptance into the operations runbook. Verified
   shared CLI behavior, missing credentials and isolated sample replay.
 
@@ -184,6 +187,10 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
+Use parallel `manual` and `schedule` CLI groups in `src/asset_data/cli/collection.py`.
+Both construct the same R2 collector. Only scheduled jobs advance checkpoints.
+Keep the Python ingestion API and legacy PostgreSQL commands unchanged.
+
 A runtime flag cannot verify the bucket or the credentials in use. Keep the
 probe and replay in the deployment procedure. Share settings, argument parsing
 and exit codes used by R2 commands. Keep SQL-only behavior with the old CLI.
@@ -237,6 +244,10 @@ On 2026-12-11 the owner approved classification before schema design. Record fam
 Retain raw batches and all objects referenced by published releases. Market and fundamental revisions are assumed infrequent, with bounded overlap rather than full-history refreshes. These decisions preserve reproducibility without requiring continuous historical re-collection.
 
 ## Outcomes & Retrospective
+
+The built wheel exposes `manual collect` and `schedule` from one module.
+A manual Treasury sample published all five tenors without creating a
+checkpoint. The fixed-time preview still listed all three scheduled streams.
 
 On 2027-01-02 the local S3 emulator rejected a stale writer and the probe
 removed its test key. The workflow shell steps published two targets, then
@@ -505,7 +516,7 @@ interfaces as the source references change.
 
 
 Check `src/asset_data/pipeline/planner.py`, `pipeline/state.py`,
-`pipeline/runtime.py`, `cli/schedule.py`, `config/schedules.yaml` and
+`pipeline/runtime.py`, `cli/collection.py`, `config/schedules.yaml` and
 `.github/workflows/collect-data.yml` against the following behavior.
 
 - `plan_due_jobs(now: datetime, schedules: Sequence[DatasetSchedule], state: ScheduleState) -> SchedulePlan`
@@ -743,9 +754,13 @@ with `uv run pytest`. Check for eight hexadecimal digits on new file keys
 and a rejected append on a hash mismatch. Retain old objects for rollback.
 
 Revised on 2027-01-01 to keep sample responses and simulated clocks outside
-production. Review R2 commands in `cli/ingest.py` and `cli/schedule.py`.
+production. Review R2 commands in `cli/collection.py`.
 Keep PostgreSQL command names stable in `cli/legacy.py` until cutover.
 
 Revised on 2027-01-02 to make the operations runbook the single R2 acceptance
 procedure. Use the shared CLI configuration checks for manual and scheduled
 collection. A successful local simulation leaves the real bucket check open.
+
+Revised on 2027-01-02 to group R2 entry points by how work is selected.
+Use `uv run asset-data manual collect --help` for explicit date ranges
+and `uv run asset-data schedule --help` for scheduler operations.

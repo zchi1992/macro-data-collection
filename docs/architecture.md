@@ -58,9 +58,11 @@ flowchart TD
 
 ## Code Map
 
-The CLI entry point in `cli/app.py` registers command groups. Review
-`cli/ingest.py` and `cli/schedule.py` for R2, and `cli/legacy.py` for PostgreSQL.
-Shared argument parsing, settings and exit codes live in `cli/common.py`.
+The CLI entry point in `cli/app.py` registers command groups. For R2, start
+with `cli/collection.py`. The `manual` group takes a resource and date range.
+The `schedule` group plans jobs and manages checkpoints. Both publish through
+`CollectionRunner`. PostgreSQL commands live in `cli/legacy.py`. Shared argument
+parsing, settings and exit codes live in `cli/common.py`.
 
 For R2 review, follow `metadata/providers.py` → `pipeline/planner.py` →
 `pipeline/runtime.py` → `pipeline/sources.py` → `providers/api.py`.

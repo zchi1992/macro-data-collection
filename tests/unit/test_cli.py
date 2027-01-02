@@ -19,6 +19,12 @@ def test_help_distinguishes_r2_from_legacy_commands():
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "R2" in result.stdout and "Legacy PostgreSQL" in result.stdout
+    assert "manual" in result.stdout and "schedule" in result.stdout
+
+
+def test_old_ingest_group_is_unavailable():
+    result = runner.invoke(app, ["ingest", "--help"])
+    assert result.exit_code == 2
 
 
 def test_collection_defaults_to_available_sources(monkeypatch) -> None:
@@ -86,7 +92,7 @@ def test_schedule_preview_rejects_legacy_only_stream(monkeypatch, tmp_path) -> N
     path = config / "schedules.yaml"
     path.write_text(path.read_text().replace("[SOFR]", "[EQ_US_SP500]"))
     monkeypatch.setattr(
-        "asset_data.cli.schedule.cli_settings", lambda: Settings(config_root=config)
+        "asset_data.cli.collection.cli_settings", lambda: Settings(config_root=config)
     )
     result = runner.invoke(app, ["schedule", "preview"])
     assert result.exit_code == EXIT_CONFIG
@@ -98,7 +104,7 @@ def test_schedule_run_passes_all_streams_and_reports_the_live_key(monkeypatch):
 
     settings = Settings(r2_bucket="staging")
     store = MemoryObjectStore()
-    monkeypatch.setattr("asset_data.cli.schedule.cli_settings", lambda: settings)
+    monkeypatch.setattr("asset_data.cli.collection.cli_settings", lambda: settings)
     monkeypatch.setattr(S3ObjectStore, "from_settings", lambda settings: store)
 
     def run(now, schedules, target, collector):
@@ -114,7 +120,7 @@ def test_schedule_run_passes_all_streams_and_reports_the_live_key(monkeypatch):
             dataset_releases={},
         )
 
-    monkeypatch.setattr("asset_data.cli.schedule.run_schedule", run)
+    monkeypatch.setattr("asset_data.cli.collection.run_schedule", run)
     result = runner.invoke(app, ["schedule", "run"])
     assert result.exit_code == EXIT_PARTIAL, result.output
     report = json.loads(result.stdout)
@@ -126,16 +132,13 @@ def test_schedule_run_passes_all_streams_and_reports_the_live_key(monkeypatch):
 def staging(monkeypatch) -> MemoryObjectStore:
     store = MemoryObjectStore()
     monkeypatch.setattr(S3ObjectStore, "from_settings", lambda settings: store)
-    monkeypatch.setattr(
-        "asset_data.cli.ingest.CollectionRunner",
-        SampleRunner,
-    )
+    monkeypatch.setattr("asset_data.cli.collection.CollectionRunner", SampleRunner)
     return store
 
 
-def _ingest_command(provider: str, instrument: str) -> list[str]:
+def _manual_command(provider: str, instrument: str) -> list[str]:
     return [
-        "ingest",
+        "manual",
         "collect",
         "--provider",
         provider,
@@ -151,7 +154,7 @@ def _ingest_command(provider: str, instrument: str) -> list[str]:
 @pytest.mark.parametrize(
     "command",
     [
-        _ingest_command("ny_fed", "RATE_US_SOFR"),
+        _manual_command("ny_fed", "RATE_US_SOFR"),
         ["schedule", "run"],
         [
             "schedule",
@@ -185,7 +188,7 @@ def test_manual_collection_validates_dates_before_opening_r2(monkeypatch, start,
         pytest.fail("Invalid dates must be rejected before opening R2")
 
     monkeypatch.setattr(S3ObjectStore, "from_settings", unexpected_store)
-    command = _ingest_command("ny_fed", "RATE_US_SOFR")
+    command = _manual_command("ny_fed", "RATE_US_SOFR")
     command[command.index("--start") + 1] = start
     result = runner.invoke(app, command)
     assert result.exit_code == EXIT_CONFIG
@@ -199,38 +202,41 @@ def test_manual_collection_reports_failed_attempt(staging, monkeypatch):
         raise IngestionFailed({}, "ops/runs/test/report.json")
 
     monkeypatch.setattr(SampleRunner, "ingest", failed_attempt)
-    result = runner.invoke(app, _ingest_command("ny_fed", "RATE_US_SOFR"))
+    result = runner.invoke(app, _manual_command("ny_fed", "RATE_US_SOFR"))
     assert result.exit_code == EXIT_UPSTREAM
     assert "ops/runs/test/report.json" in result.stderr
 
 
-def test_ingest_collect_publishes_mapped_dataset(staging, monkeypatch) -> None:
+def test_manual_collect_publishes_mapped_dataset(staging, monkeypatch) -> None:
     levels = []
     monkeypatch.setattr("asset_data.cli.common.configure_logging", levels.append)
     monkeypatch.setattr("asset_data.cli.common.get_settings", lambda: Settings(log_level="WARNING"))
-    result = runner.invoke(app, _ingest_command("ny_fed", "RATE_US_SOFR"))
+    result = runner.invoke(app, _manual_command("ny_fed", "RATE_US_SOFR"))
     assert result.exit_code == 0, result.output
     assert levels == ["WARNING"]
     release = ReleaseCatalog(staging).resolve("us_overnight_rates")
     assert json.loads(result.stdout)["release_id"] == release.release_id
 
 
-def test_ingest_collect_accepts_resource_without_instrument(staging) -> None:
-    command = _ingest_command("us_treasury", "daily_treasury_yield_curve")
+def test_manual_collect_accepts_resource_without_instrument(staging) -> None:
+    command = _manual_command("us_treasury", "daily_treasury_yield_curve")
     command[command.index("--instrument")] = "--resource"
     result = runner.invoke(app, command)
     assert result.exit_code == 0, result.output
     release = ReleaseCatalog(staging).resolve("us_treasury_par_yield_curve")
     assert sum(file.row_count for file in release.files) == 5
+    stream = "us_treasury/us_treasury_par_yield_curve/daily_treasury_yield_curve"
+    with pytest.raises(FileNotFoundError):
+        staging.get(f"ops/checkpoints/{stream}.json")
 
 
-def test_ingest_collect_rejects_legacy_only_mapping(staging) -> None:
-    result = runner.invoke(app, _ingest_command("ecb", "FX_EURUSD"))
+def test_manual_collect_rejects_legacy_only_mapping(staging) -> None:
+    result = runner.invoke(app, _manual_command("ecb", "FX_EURUSD"))
     assert result.exit_code == EXIT_CONFIG
     assert "FX_EURUSD" in result.stderr
     assert "admitted" in result.stderr
 
 
-def test_ingest_wind_is_unavailable() -> None:
-    result = runner.invoke(app, ["ingest", "wind", "--help"])
+def test_manual_wind_is_unavailable() -> None:
+    result = runner.invoke(app, ["manual", "wind", "--help"])
     assert result.exit_code == 2

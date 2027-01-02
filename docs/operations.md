@@ -4,7 +4,7 @@
 
 Complete these checks before the first live write and after changing the
 endpoint, bucket or credentials. Keep scheduled collection in its default
-`fixture` mode during verification. Both `ingest collect` and `schedule run`
+`fixture` mode during verification. Both `manual collect` and `schedule run`
 can write to the configured bucket root as soon as credentials are present.
 
 1. Use a private bucket with a writer scoped to that bucket. Set
@@ -139,11 +139,14 @@ commands return 20 for configuration errors and 40 for failed collection.
 A schedule that both publishes and fails jobs returns 10.
 
 ```bash
-uv run asset-data ingest collect --provider ny_fed --resource reference_rates \
+uv run asset-data manual collect --provider ny_fed --resource reference_rates \
   --start 2026-07-01 --end 2026-07-02
-uv run asset-data ingest collect --provider us_treasury --resource daily_treasury_yield_curve \
+uv run asset-data manual collect --provider us_treasury --resource daily_treasury_yield_curve \
   --start 2026-07-01 --end 2026-07-02
 ```
+
+Manual collection includes both dates and leaves schedule checkpoints unchanged.
+Use `uv run asset-data schedule run` to publish due jobs and advance checkpoints.
 
 Each resource uses the endpoint in [providers](../config/providers). The Treasury
 request collects all mapped tenors. FRED SOFR captures now use `raw/fred/SOFR/`.
