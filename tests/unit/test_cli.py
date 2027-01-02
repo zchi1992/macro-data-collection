@@ -6,7 +6,7 @@ from sample_runner import SampleRunner
 from typer.testing import CliRunner
 
 from asset_data.cli.app import app
-from asset_data.cli.common import EXIT_CONFIG
+from asset_data.cli.common import EXIT_CONFIG, EXIT_PARTIAL, EXIT_UPSTREAM
 from asset_data.cli.legacy import _group_instruments, _registry
 from asset_data.release.catalog import ReleaseCatalog
 from asset_data.settings import Settings
@@ -81,17 +81,6 @@ def test_schedule_has_no_test_modes(command, flag, monkeypatch):
     assert "No such option" in result.output
 
 
-def test_live_schedule_requires_staging_acceptance(monkeypatch) -> None:
-    from asset_data.settings import get_settings
-
-    monkeypatch.setenv("ASSET_DATA_R2_STAGING_ACCEPTED", "false")
-    get_settings.cache_clear()
-    result = runner.invoke(app, ["schedule", "run"])
-    assert result.exit_code == EXIT_CONFIG
-    assert "ASSET_DATA_R2_STAGING_ACCEPTED" in result.stderr
-    get_settings.cache_clear()
-
-
 def test_schedule_preview_rejects_legacy_only_stream(monkeypatch, tmp_path) -> None:
     config = copytree("config", tmp_path / "config")
     path = config / "schedules.yaml"
@@ -107,7 +96,7 @@ def test_schedule_preview_rejects_legacy_only_stream(monkeypatch, tmp_path) -> N
 def test_schedule_run_passes_all_streams_and_reports_the_live_key(monkeypatch):
     from asset_data.pipeline.state import ScheduleReport
 
-    settings = Settings(r2_staging_accepted=True, r2_bucket="staging")
+    settings = Settings(r2_bucket="staging")
     store = MemoryObjectStore()
     monkeypatch.setattr("asset_data.cli.schedule.cli_settings", lambda: settings)
     monkeypatch.setattr(S3ObjectStore, "from_settings", lambda settings: store)
@@ -127,7 +116,7 @@ def test_schedule_run_passes_all_streams_and_reports_the_live_key(monkeypatch):
 
     monkeypatch.setattr("asset_data.cli.schedule.run_schedule", run)
     result = runner.invoke(app, ["schedule", "run"])
-    assert result.exit_code == 10, result.output
+    assert result.exit_code == EXIT_PARTIAL, result.output
     report = json.loads(result.stdout)
     assert report["bucket"] == "staging"
     assert report["object_key"] == "ops/runs/test/report.json"
@@ -136,9 +125,6 @@ def test_schedule_run_passes_all_streams_and_reports_the_live_key(monkeypatch):
 @pytest.fixture
 def staging(monkeypatch) -> MemoryObjectStore:
     store = MemoryObjectStore()
-    monkeypatch.setattr(
-        "asset_data.cli.ingest.get_settings", lambda: Settings(r2_staging_accepted=True)
-    )
     monkeypatch.setattr(S3ObjectStore, "from_settings", lambda settings: store)
     monkeypatch.setattr(
         "asset_data.cli.ingest.CollectionRunner",
@@ -162,9 +148,69 @@ def _ingest_command(provider: str, instrument: str) -> list[str]:
     ]
 
 
-def test_ingest_collect_publishes_mapped_dataset(staging) -> None:
+@pytest.mark.parametrize(
+    "command",
+    [
+        _ingest_command("ny_fed", "RATE_US_SOFR"),
+        ["schedule", "run"],
+        [
+            "schedule",
+            "repair",
+            "--dataset",
+            "us_overnight_rates",
+            "--from-release",
+            "old",
+            "--restored-release",
+            "restored",
+        ],
+    ],
+)
+def test_r2_commands_report_missing_credentials(command, monkeypatch):
+    settings = Settings(r2_access_key_id=None)
+    monkeypatch.setattr("asset_data.cli.common.get_settings", lambda: settings)
+    result = runner.invoke(app, command)
+    assert result.exit_code == EXIT_CONFIG, result.output
+    assert "Configure the R2 endpoint" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("start", "message"),
+    [
+        ("07/01/2026", "--start must use YYYY-MM-DD"),
+        ("2026-07-02", "--start must be on or before --end"),
+    ],
+)
+def test_manual_collection_validates_dates_before_opening_r2(monkeypatch, start, message):
+    def unexpected_store(*args, **kwargs):
+        pytest.fail("Invalid dates must be rejected before opening R2")
+
+    monkeypatch.setattr(S3ObjectStore, "from_settings", unexpected_store)
+    command = _ingest_command("ny_fed", "RATE_US_SOFR")
+    command[command.index("--start") + 1] = start
+    result = runner.invoke(app, command)
+    assert result.exit_code == EXIT_CONFIG
+    assert message in result.stderr
+
+
+def test_manual_collection_reports_failed_attempt(staging, monkeypatch):
+    from asset_data.pipeline.runtime import IngestionFailed
+
+    def failed_attempt(*args, **kwargs):
+        raise IngestionFailed({}, "ops/runs/test/report.json")
+
+    monkeypatch.setattr(SampleRunner, "ingest", failed_attempt)
+    result = runner.invoke(app, _ingest_command("ny_fed", "RATE_US_SOFR"))
+    assert result.exit_code == EXIT_UPSTREAM
+    assert "ops/runs/test/report.json" in result.stderr
+
+
+def test_ingest_collect_publishes_mapped_dataset(staging, monkeypatch) -> None:
+    levels = []
+    monkeypatch.setattr("asset_data.cli.common.configure_logging", levels.append)
+    monkeypatch.setattr("asset_data.cli.common.get_settings", lambda: Settings(log_level="WARNING"))
     result = runner.invoke(app, _ingest_command("ny_fed", "RATE_US_SOFR"))
     assert result.exit_code == 0, result.output
+    assert levels == ["WARNING"]
     release = ReleaseCatalog(staging).resolve("us_overnight_rates")
     assert json.loads(result.stdout)["release_id"] == release.release_id
 
@@ -180,7 +226,7 @@ def test_ingest_collect_accepts_resource_without_instrument(staging) -> None:
 
 def test_ingest_collect_rejects_legacy_only_mapping(staging) -> None:
     result = runner.invoke(app, _ingest_command("ecb", "FX_EURUSD"))
-    assert result.exit_code == 1
+    assert result.exit_code == EXIT_CONFIG
     assert "FX_EURUSD" in result.stderr
     assert "admitted" in result.stderr
 

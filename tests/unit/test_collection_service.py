@@ -247,36 +247,6 @@ def test_new_tenor_cannot_inherit_another_tenors_success() -> None:
     assert health.by_instrument["RATE_US_TSY_2Y"]["last_success_at"] is None
 
 
-def test_manual_r2_collection_requires_staging_acceptance(monkeypatch) -> None:
-    import typer
-    from typer.testing import CliRunner
-
-    from asset_data.cli.ingest import register_ingestion
-
-    monkeypatch.setattr(
-        "asset_data.cli.ingest.get_settings", lambda: Settings(r2_staging_accepted=False)
-    )
-    app = typer.Typer()
-    register_ingestion(app)
-    result = CliRunner().invoke(
-        app,
-        [
-            "ingest",
-            "collect",
-            "--provider",
-            "ny_fed",
-            "--instrument",
-            "RATE_US_SOFR",
-            "--start",
-            str(DAY),
-            "--end",
-            str(DAY),
-        ],
-    )
-    assert result.exit_code != 0
-    assert "staging" in result.output.lower()
-
-
 def test_backdated_schedule_clock_cannot_backdate_a_live_capture() -> None:
     body = Path("tests/fixtures/ny_fed_rates.json").read_bytes()
     runner = CollectionRunner(

@@ -34,8 +34,8 @@ uv run python scripts/verify_r2_pipeline.py --offline
 For a persistent staging run, configure the private bucket and run
 `uv run python scripts/verify_r2_pipeline.py`. The script writes only under
 `fixtures/schedule/` and reads back the report and releases. Repeat the command
-to see both published targets skipped. The production command
-`uv run asset-data schedule run` uses live providers and the regular bucket paths.
+to see both published targets skipped. Complete [R2 acceptance](docs/operations.md#r2-acceptance)
+before using `uv run asset-data schedule run` with live providers at the bucket root.
 Save each dataset's release ID separately for reproducible downstream reads.
 The PostgreSQL commands below describe the legacy collector during migration.
 See [operations](docs/operations.md) for cutover and rollback and

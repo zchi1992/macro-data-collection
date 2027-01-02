@@ -31,7 +31,6 @@ jobs:
           ASSET_DATA_R2_BUCKET: ${{ vars.ASSET_DATA_R2_BUCKET }}
           ASSET_DATA_R2_ACCESS_KEY_ID: ${{ secrets.ASSET_DATA_R2_ACCESS_KEY_ID }}
           ASSET_DATA_R2_SECRET_ACCESS_KEY: ${{ secrets.ASSET_DATA_R2_SECRET_ACCESS_KEY }}
-          ASSET_DATA_R2_STAGING_ACCEPTED: ${{ vars.ASSET_DATA_R2_STAGING_ACCEPTED || 'false' }}
           ASSET_DATA_FRED_API_KEY: ${{ vars.COLLECTION_MODE == 'live' && secrets.ASSET_DATA_FRED_API_KEY || '' }}
         run: |
           case "$COLLECTION_MODE" in

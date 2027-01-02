@@ -21,9 +21,7 @@ from asset_data.adapters import (
 from asset_data.adapters.base import AuthenticationError, ProviderAdapter
 from asset_data.cli.common import (
     EXIT_CONFIG,
-    EXIT_INTERNAL,
     EXIT_PARTIAL,
-    EXIT_QUALITY,
     EXIT_UPSTREAM,
     cli_settings,
     parse_date,
@@ -36,6 +34,9 @@ from asset_data.registry.loader import Registry, load_registry, registry_rows
 from asset_data.settings import Settings
 from asset_data.storage.database import Repository, create_db_engine
 from asset_data.storage.raw import LocalRawStore
+
+EXIT_QUALITY = 30
+EXIT_INTERNAL = 50
 
 db_app = typer.Typer(no_args_is_help=True)
 registry_app = typer.Typer(no_args_is_help=True)

@@ -1,5 +1,7 @@
 """Shared CLI settings, date parsing and exit codes."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import date, datetime
 
 import typer
@@ -9,15 +11,23 @@ from asset_data.settings import Settings, get_settings
 
 EXIT_PARTIAL = 10
 EXIT_CONFIG = 20
-EXIT_QUALITY = 30
 EXIT_UPSTREAM = 40
-EXIT_INTERNAL = 50
 
 
 def cli_settings() -> Settings:
     settings = get_settings()
     configure_logging(settings.log_level)
     return settings
+
+
+@contextmanager
+def configuration_errors() -> Generator[None]:
+    """Report invalid arguments or missing configuration before starting a job."""
+    try:
+        yield
+    except (KeyError, ValueError, FileNotFoundError, PermissionError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(EXIT_CONFIG) from error
 
 
 def parse_date(value: str, option: str) -> date:

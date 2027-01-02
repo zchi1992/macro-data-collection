@@ -5,10 +5,10 @@ from uuid import uuid4
 
 import typer
 
+from asset_data.cli.common import EXIT_UPSTREAM, cli_settings, configuration_errors, parse_date
 from asset_data.pipeline.planner import mapped_dataset
 from asset_data.pipeline.runtime import ApiInput, CollectionRunner, IngestionFailed
 from asset_data.pipeline.sources import ResourceInput, input_mappings
-from asset_data.settings import get_settings
 from asset_data.storage.object_store import S3ObjectStore
 
 ingest_app = typer.Typer(no_args_is_help=True, help="Publish reviewed inputs to private R2.")
@@ -19,20 +19,21 @@ def register_ingestion(app: typer.Typer) -> None:
 
 
 def _run(source: ApiInput | ResourceInput, start: date, end: date) -> None:
-    settings = get_settings()
-    try:
-        if not settings.r2_staging_accepted:
-            raise ValueError("Verify the staging R2 probe and set ASSET_DATA_R2_STAGING_ACCEPTED")
+    with configuration_errors():
+        if start > end:
+            raise ValueError("--start must be on or before --end")
+        settings = cli_settings()
         runner = CollectionRunner(S3ObjectStore.from_settings(settings), settings)
         mappings = input_mappings(source, runner.registry)
         targets = {mapped_dataset(m, runner.datasets) for m in mappings}
         if len(targets) != 1:
             raise ValueError("Ambiguous publication target")
         dataset = targets.pop()
+    try:
         release = runner.ingest(dataset, [source], start, end, uuid4().hex, datetime.now(UTC))
-    except (ValueError, KeyError, PermissionError, IngestionFailed) as error:
+    except (IngestionFailed, PermissionError, ValueError, KeyError) as error:
         typer.echo(str(error), err=True)
-        raise typer.Exit(1) from error
+        raise typer.Exit(EXIT_UPSTREAM) from error
     typer.echo(
         json.dumps(
             {
@@ -54,15 +55,9 @@ def collect(
 ) -> None:
     """Collect an admitted US rates feed for an inclusive date range."""
     if resource and instrument is None:
-        _run(ResourceInput(provider, resource), _date(start), _date(end))
+        source = ResourceInput(provider, resource)
     elif instrument and resource is None:
-        _run(ApiInput(provider, instrument), _date(start), _date(end))
+        source = ApiInput(provider, instrument)
     else:
         raise typer.BadParameter("Specify one --resource or legacy --instrument")
-
-
-def _date(value: str) -> date:
-    try:
-        return date.fromisoformat(value)
-    except ValueError as error:
-        raise typer.BadParameter("Dates must use YYYY-MM-DD") from error
+    _run(source, parse_date(start, "--start"), parse_date(end, "--end"))

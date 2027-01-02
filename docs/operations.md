@@ -1,14 +1,40 @@
 # Operations Runbook
 
-## Verify scheduled publication
+## R2 acceptance
 
-Run `uv run python scripts/verify_r2_pipeline.py --offline` in a checkout for an
-in-memory check. With staging credentials configured, omit `--offline` to publish
-recorded Treasury and FRED responses under `fixtures/schedule/` and read back
-both releases and the run report. A repeat should skip both targets.
-The printed `object_key` includes the staging prefix. Live runs write to
-`ops/runs/{run_id}/report.json` at the bucket root. The separate conditional
-write probe below checks whether the storage service rejects stale writers.
+Complete these checks before the first live write and after changing the
+endpoint, bucket or credentials. Keep scheduled collection in its default
+`fixture` mode during verification. Both `ingest collect` and `schedule run`
+can write to the configured bucket root as soon as credentials are present.
+
+1. Use a private bucket with a writer scoped to that bucket. Set
+   `ASSET_DATA_R2_ENDPOINT_URL`, `ASSET_DATA_R2_BUCKET`,
+   `ASSET_DATA_R2_ACCESS_KEY_ID` and `ASSET_DATA_R2_SECRET_ACCESS_KEY` in the
+   environment or ignored `.env`. Keep a separate read-only credential for
+   checking the result. Run `uv sync --frozen` from the checkout.
+2. Replace `EXPECTED_BUCKET` with the exact bucket name you intend to test.
+   Run `uv run python scripts/verify_r2_staging.py EXPECTED_BUCKET`. The probe
+   checks the configured name, writes and reads a disposable object, updates
+   it with the current ETag, verifies that the stale ETag is rejected and
+   deletes the probe. Require exit code zero and the expected bucket name.
+3. Run `uv run python scripts/verify_r2_pipeline.py` twice with the same
+   settings. It uses recorded responses and reads back the reports and releases
+   under `fixtures/schedule/`. A fresh prefix should publish two datasets
+   (five July 1 Treasury yields and the June 30 SOFR observation). A repeat
+   should skip both and produce a new report. An already verified prefix may
+   skip both on the first run. The optional `--offline` check uses memory
+   and cannot verify R2.
+4. With the reader credential, open each printed `bucket` and `object_key`
+   and compare the report's run ID and status counts to the command output.
+   Record the bucket, report keys and outcome without secrets. If any check
+   fails, keep live writers paused, correct the endpoint, access or storage
+   issue and repeat the checks.
+
+For [GitHub Actions](../.agent/shared/docs/GITHUB_ACTIONS.md#staging-collection),
+confirm a sample run in the target environment and check its report with the
+reader. Set the FRED secret and switch `COLLECTION_MODE` to `live` only when
+ready. Switch back to `fixture` to stop future live runs. Live schedule reports
+use `ops/runs/{run_id}/report.json` at the bucket root.
 
 ## Rehearse a historical migration
 
@@ -19,14 +45,10 @@ and read views. The URL uses the `postgresql+psycopg://` scheme. The source is
 opened in one repeatable-read, read-only transaction. Point `--raw-root` at the
 directory containing the provider subdirectories, for example `/restore/data/raw`.
 
-For the write rehearsal, configure the endpoint, bucket, writer access key ID
-and secret from `.env.example` for a private staging bucket. Run the conditional
-write probe once on that bucket before enabling multiple publishers. Pass the
-exact bucket name as `EXPECTED_BUCKET`. The probe removes its own test object.
+For the write rehearsal, use the private staging bucket verified through
+[R2 acceptance](#r2-acceptance).
 
 ```bash
-uv sync --frozen
-uv run python scripts/verify_r2_staging.py EXPECTED_BUCKET
 umask 077
 uv run python scripts/migrate_postgres_to_r2.py --dry-run \
   --raw-root /restore/data/raw --staging-prefix staging/rehearsal-01 > reports/dry-run.json
@@ -111,9 +133,10 @@ rehearsals and the original dump/raw pair while investigating discrepancies.
 
 ## Collect a rates feed
 
-After the conditional-write probe succeeds for the configured private staging
-bucket, set `ASSET_DATA_R2_STAGING_ACCEPTED=true`. Manual collection writes
-at the bucket root. Use separate credentials for the legacy service.
+Complete [R2 acceptance](#r2-acceptance) before running these live examples.
+Use separate credentials for the legacy service. The manual and scheduled
+commands return 20 for configuration errors and 40 for failed collection.
+A schedule that both publishes and fails jobs returns 10.
 
 ```bash
 uv run asset-data ingest collect --provider ny_fed --resource reference_rates \

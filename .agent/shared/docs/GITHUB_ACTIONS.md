@@ -54,11 +54,11 @@ Unpublished periods stay pending across missed wakeups and retry deadlines.
 Each attempt records its next retry. An interrupted attempt has a one-hour lease
 to allow an active publisher to finish before a second invocation fetches data.
 
-After verifying the staging probe and fixture read-back, set environment variables
-`ASSET_DATA_R2_STAGING_ACCEPTED=true` and `COLLECTION_MODE=live` to run due
-provider jobs using the current time. Set environment secret `ASSET_DATA_FRED_API_KEY`
-for the FRED stream. Live releases use the configured bucket root. To resume
-the staging fixture set `COLLECTION_MODE=fixture`.
+Complete [R2 acceptance](../../../docs/operations.md#r2-acceptance) before
+enabling live jobs. Set the environment secret `ASSET_DATA_FRED_API_KEY`
+for the FRED stream and the environment variable `COLLECTION_MODE=live`.
+This selects live publication at the bucket root on the next run. Return to
+`COLLECTION_MODE=fixture` to resume sample verification.
 
 ## Bot PR prerequisites and operation
 

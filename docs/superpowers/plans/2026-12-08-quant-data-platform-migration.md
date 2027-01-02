@@ -66,6 +66,9 @@ those two datasets.
 
 ## Progress
 
+- [x] (2027-01-02) Moved R2 acceptance into the operations runbook. Verified
+  shared CLI behavior, missing credentials and isolated sample replay.
+
 - [x] (2027-01-01) Separated PostgreSQL commands, production scheduling and
   sample verification. Checked CLI compatibility, replay and report keys.
 
@@ -181,6 +184,10 @@ The checked-in ECB fixture identifies USD per EUR, the Treasury fixture identifi
 
 ## Decision Log
 
+A runtime flag cannot verify the bucket or the credentials in use. Keep the
+probe and replay in the deployment procedure. Share settings, argument parsing
+and exit codes used by R2 commands. Keep SQL-only behavior with the old CLI.
+
 Keep scheduled and manual R2 publication separate from PostgreSQL commands.
 Move the simulated provider and clock into verification code. Run the same
 scheduler against memory in tests and the isolated staging prefix in Actions.
@@ -230,6 +237,11 @@ On 2026-12-11 the owner approved classification before schema design. Record fam
 Retain raw batches and all objects referenced by published releases. Market and fundamental revisions are assumed infrequent, with bounded overlap rather than full-history refreshes. These decisions preserve reproducibility without requiring continuous historical re-collection.
 
 ## Outcomes & Retrospective
+
+On 2027-01-02 the local S3 emulator rejected a stale writer and the probe
+removed its test key. The workflow shell steps published two targets, then
+skipped both on replay. A second client read both reports and matched the
+run IDs and counts. Private R2 permissions still need deployment verification.
 
 The staging workflow's shell steps published two sample datasets on a local
 S3 emulator. A repeat skipped both targets. All 23 objects, including both
@@ -341,35 +353,10 @@ The account owner performs this setup before the first live storage check in Tas
        ASSET_DATA_R2_ACCESS_KEY_ID: ${{ secrets.ASSET_DATA_R2_ACCESS_KEY_ID }}
        ASSET_DATA_R2_SECRET_ACCESS_KEY: ${{ secrets.ASSET_DATA_R2_SECRET_ACCESS_KEY }}
 
-From the repository root, run this staging probe with the local writer. Set the final argument to the exact staging bucket name chosen in step 2. It accepts an explicit expected name, compares it with the configured bucket, writes a unique object, verifies its bytes and deletes only that object. It can run before Task 2 adds boto3 to the project.
-
-    uv run --no-project --with boto3 --env-file .env python - quant-data-staging <<'PY'
-    import os
-    import sys
-    from uuid import uuid4
-
-    import boto3
-
-    env = os.environ
-    bucket = env["ASSET_DATA_R2_BUCKET"]
-    if bucket != sys.argv[1]:
-        raise SystemExit("Configured bucket does not match the expected staging bucket")
-    s3 = boto3.client(
-        "s3", region_name="auto", endpoint_url=env["ASSET_DATA_R2_ENDPOINT_URL"],
-        aws_access_key_id=env["ASSET_DATA_R2_ACCESS_KEY_ID"],
-        aws_secret_access_key=env["ASSET_DATA_R2_SECRET_ACCESS_KEY"],
-    )
-    key = f"ops/setup-probes/{uuid4().hex}"
-    s3.put_object(Bucket=bucket, Key=key, Body=b"r2-setup-ok")
-    try:
-        if s3.get_object(Bucket=bucket, Key=key)["Body"].read() != b"r2-setup-ok":
-            raise RuntimeError("Staging read-back differs")
-    finally:
-        s3.delete_object(Bucket=bucket, Key=key)
-    print(f"R2 staging read/write/delete OK: {bucket}")
-    PY
-
-Expected output is `R2 staging read/write/delete OK: <staging-bucket>`. On access or signature errors, check the account/jurisdiction endpoint, key pair, bucket scope and writer permission. For Task 3 manually dispatch the fixture collection using the staging environment. Confirm its Actions summary names the intended bucket and run-report key, then read the reported object with reader credentials. Record only the result and run link. To rotate a credential, install its replacement, repeat the corresponding check, then revoke the old token.
+Follow the [R2 acceptance procedure](../../operations.md#r2-acceptance)
+with the configured writer, then verify report access with the reader.
+Repeat the corresponding check after rotating a credential and before
+revoking the old token.
 
 ## R2 layout and recovery
 
@@ -537,8 +524,8 @@ Check `src/asset_data/pipeline/planner.py`, `pipeline/state.py`,
 6. Verify the hourly UTC trigger and manual dispatch default to
    `uv run python scripts/verify_r2_pipeline.py` under `fixtures/schedule/`.
    Run the script with `--offline` for in-memory verification. Check that
-   `asset-data schedule run` rejects both test flags and requires staging
-   acceptance. Roll back the workflow and CLI together if needed.
+   `asset-data schedule run` rejects both test flags and reports missing
+   R2 credentials. Roll back the workflow and CLI together if needed.
 7. Keep only admitted rates in the first-edition schedule. Compare other market and crypto jobs against the old collector before migrating their schedules. Keep calendar calculations shared and internal.
 8. Use `asset-data schedule run --now <ISO-8601>` to execute eligible jobs. Store attempts, next retry, checkpoints and reports in R2. In Actions, show counts by status and the R2 report key in the run summary. Prove the workflow first with fixture jobs before connecting live sources in Task 4.
 9. Run `uv run pytest tests/unit/test_schedule_planner.py tests/unit/test_schedule_state.py tests/unit/test_cli.py tests/unit/test_verify_r2_pipeline.py`; all pass.
@@ -758,3 +745,7 @@ and a rejected append on a hash mismatch. Retain old objects for rollback.
 Revised on 2027-01-01 to keep sample responses and simulated clocks outside
 production. Review R2 commands in `cli/ingest.py` and `cli/schedule.py`.
 Keep PostgreSQL command names stable in `cli/legacy.py` until cutover.
+
+Revised on 2027-01-02 to make the operations runbook the single R2 acceptance
+procedure. Use the shared CLI configuration checks for manual and scheduled
+collection. A successful local simulation leaves the real bucket check open.
