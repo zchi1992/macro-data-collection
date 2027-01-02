@@ -1,0 +1,25 @@
+us:
+  us_treasury_par_yield_curve:
+    frequency: daily
+    business_key: [observation_date, tenor]
+    fields:
+      instrument_id: {ref: instrument_id}
+      observation_date: {ref: observation_date}
+      observation_time: {ref: observation_time}
+      tenor: {type: string}
+      yield_pct: {type: decimal, unit: percent}
+      release_at: {ref: release_at}
+      ingested_at: {ref: ingested_at}
+      quality_flags: {ref: quality_flags}
+
+  us_overnight_rates:
+    frequency: daily
+    business_key: [observation_date, instrument_id]
+    fields:
+      instrument_id: {ref: instrument_id}
+      observation_date: {ref: observation_date}
+      observation_time: {ref: observation_time}
+      rate_pct: {type: decimal, unit: percent}
+      release_at: {ref: release_at}
+      ingested_at: {ref: ingested_at}
+      quality_flags: {ref: quality_flags}

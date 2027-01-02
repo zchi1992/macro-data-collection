@@ -90,3 +90,26 @@ def test_cross_source_deviation_is_warning() -> None:
     assert flag is not None
     assert flag.rule_id == "cross_source_deviation"
     assert record.quality_status == QualityStatus.WARNING
+
+
+def test_conflicting_values_within_an_official_vintage_are_quarantined() -> None:
+    observation = SeriesObservation(
+        instrument_id="RATE_US_SOFR",
+        provider_id="fred",
+        provider_symbol="SOFR",
+        observation_date=date(2026, 6, 30),
+        value=Decimal("3.50"),
+        unit="percent",
+        frequency="daily",
+        available_at=datetime(2026, 7, 1, tzinfo=UTC),
+        provider_vintage_date=date(2026, 7, 1),
+        vintage_source=VintageSource.PROVIDER,
+    )
+    conflict = observation.model_copy(update={"value": Decimal("3.58")}, deep=True)
+    later = observation.model_copy(update={"provider_vintage_date": date(2026, 7, 15)}, deep=True)
+    _engine().evaluate_series([observation, conflict, later], asset_class="rate")
+    assert [r.quality_status for r in [observation, conflict, later]] == [
+        QualityStatus.QUARANTINED,
+        QualityStatus.QUARANTINED,
+        QualityStatus.VALID,
+    ]

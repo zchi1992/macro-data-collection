@@ -1,0 +1,14 @@
+provider_id: ny_fed
+base_url: https://markets.newyorkfed.org
+license_note: Official reference-rate API, subject to New York Fed reference-rate terms.
+
+endpoints:
+  rates_search:
+    method: GET
+    path: /api/rates/all/search.json
+    params:
+      startDate: "{start_date}"
+      endDate: "{end_date}"
+      type: rate
+    resources:
+      - reference_rates

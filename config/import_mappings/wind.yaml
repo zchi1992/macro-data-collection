@@ -1,0 +1,17 @@
+# Reviewed schema example for a synthetic daily SOFR export. Supply a private,
+# operator-approved mapping after verifying permission to store the source data.
+authorized: false
+admitted: false
+version: sofr-daily-v1
+dataset_id: us_overnight_rates
+contract_version: 2
+symbols:
+  SOFR.TEST: RATE_US_SOFR
+columns:
+  provider_code: Symbol
+  observation_date: Date
+  # Map only a provider-supplied publication timestamp with an explicit UTC offset.
+  # release_at: Published
+  value: Value
+  unit: Unit
+frequency: daily

@@ -1,0 +1,1 @@
+"""Quantitative data platform process."""

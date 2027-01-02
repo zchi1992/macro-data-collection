@@ -1,47 +1,190 @@
 # Architecture
 
-## 责任边界
+## System Overview
 
-```text
-Official/licensed providers
-        ↓
-Provider adapters (HTTP, authentication, pagination, source schema)
-        ↓
-Immutable compressed payload + raw.payloads manifest
-        ↓
-Canonical Pydantic records + configured quality rules
-        ↓
-Versioned PostgreSQL canonical store
-        ↓
-read_api views → read-only Python client / SQL / optional DuckDB
+Quantitative research projects often rely on overlapping datasets from multiple
+providers. Acquiring, cleaning, standardizing and integrating these datasets
+independently duplicates work and can lead to inconsistent interpretations.
+Changes to upstream interfaces, data availability and historical values also
+make previous analyses difficult to reproduce.
+
+The platform centralizes data acquisition, validation, standardization and
+versioning. It preserves source data and its history, providing downstream
+applications with shared, consistent and traceable datasets. Consumers can
+access the latest data, reproduce a specific dataset version and retrieve
+information as it was known at a historical point in time.
+
+## Data Flow
+
+### Collection and publication
+
+The target pipeline has two entry points. A source dataset starts with a
+provider response or file. A derived dataset starts with published datasets.
+
+```mermaid
+flowchart TD
+    A[Pin definition and source mappings] --> B[Fetch a response or read a file]
+    B --> C[Archive bytes and request metadata]
+    C --> D[Process archived input into standard rows]
+    U[Pin each upstream release and the output definition] --> V[Derive new measures]
+    D --> E[Validate each batch]
+    V --> E
+    E -->|Rejected| H[Record failure and retain inputs]
+    E -->|Accepted| F[Identify revisions and gaps]
+    F --> G[Write and verify Parquet files and the complete manifest]
+    G --> I[Conditionally advance the latest pointer]
+    I --> J[Checkpoint the task]
 ```
 
-平台只保存来源数据及其元数据，不计算研究特征。Provider symbols 只存在于
-`metadata.provider_symbols` 和来源追踪字段；跨项目接口只接受 canonical ID。
+The provider identifies its `resource` before making a request. Archive each
+response under `raw/{provider}/{resource}/ingest_date=YYYY-MM-DD/{run_id}/{sha256}`
+using the UTC capture date. Keep the capture time, sanitized request parameters,
+content type and digest in the capture metadata. Renaming an output leaves the raw key unchanged.
+Pin the source mappings for replay. A single capture can supply several
+mapped columns. Archive even unexpected responses before attempting to decode them.
+The target design also allows multiple datasets to reuse a capture. The
+current scheduler limits each resource to one publication target.
 
-## 一致性与失败模型
+### Reading a release
 
-- HTTP 请求有 timeout、指数退避和有限重试；认证失败不重试。
-- 每个原始响应以 UUID 命名并使用独占创建，已有文件永不覆盖。
-- 归档完成后，在同一数据库事务中写入 payload manifest、canonical 版本和质量问题。
-- 同一 provider/dataset/instrument 使用 PostgreSQL transaction advisory lock。
-- 相同业务键且内容哈希相同不写新版本；内容改变时关闭旧版本并插入新版本。
-- 单个 instrument 失败不会中止其他 instrument；run 结果为 `success`、`partial` 或
-  `failed`。
+```mermaid
+flowchart TD
+    A[Downstream query] --> B[Client selects a dataset]
+    B --> C[Read catalog resolves latest or a supplied release ID]
+    C --> D[Read pinned schema, source metadata and matching Parquet files]
+    D --> E[Apply availability cutoff, revisions and source priority]
+    E --> F[Select public columns and return the release ID]
+```
 
-## Vintage 语义
+## Code Map
 
-- `vintage_source=provider`：来源提供官方实时区间或 vintage date，例如 ALFRED。
-- `vintage_source=ingestion_snapshot`：来源没有官方 vintage，只能回答平台实际抓取后
-  的 point-in-time 状态。
-- `vintage_source=none`：来源明确不支持且平台没有可靠快照语义。
+The CLI entry point in `cli/app.py` registers command groups. For R2, start
+with `cli/collection.py`. The `manual` group takes a resource and date range.
+The `schedule` group plans jobs and manages checkpoints. Both publish through
+`CollectionRunner`. PostgreSQL commands live in `cli/legacy.py`. Shared argument
+parsing, settings and exit codes live in `cli/common.py`.
 
-Python Client 的 `vintage=` 同时检查 `available_at`。它不会把平台首次启动前的数据快照
-伪装为当时可见的数据。
+For R2 review, follow `metadata/providers.py` → `pipeline/planner.py` →
+`pipeline/runtime.py` → `pipeline/sources.py` → `providers/api.py`.
+The HTTP hook saves bytes through `release/archive.py`. The parsers in
+`process/parsers/` read the stored input, then validation and publication
+produce the release read by `quant_data_client`.
 
-## 扩展边界
+The v2 rates projection still produces `instrument_id` for existing readers.
+Resource jobs and new raw manifests use provider resource identities.
+PostgreSQL retains its own frozen provider and instrument files in
+`asset_data/registry/`, legacy adapters and `asset_data_client`.
+The `ingestion/`, `quality/` and older orchestration imports support
+existing callers. The target package names `qdp` and `qdp_client` and the
+derived measure pipeline remain future work.
 
-`LocalRawStore` 可替换为 S3-compatible RawStore，而无需改动 canonical schema。
-当分钟级数据导致日增量达到百万行后，再根据性能证据评估 TimescaleDB/ClickHouse；
-调度作业扩展到多流水线和多团队后再评估 Dagster/Prefect。
+```text
+.
+├── .github/workflows/
+├── config/
+│   ├── datasets/
+│   ├── fields.yaml
+│   ├── providers/
+│   ├── schedules.yaml
+│   ├── quality_rules.yaml
+│   └── mappings/
+├── docs/
+│   └── datasets/
+├── scripts/
+├── src/
+│   ├── asset_data/
+│   │   ├── metadata/
+│   │   │   ├── providers.py
+│   │   │   ├── models.py
+│   │   │   ├── registry.py
+│   │   │   ├── mappings.py
+│   │   │   ├── references.py
+│   │   │   └── manifests.py
+│   │   ├── providers/
+│   │   ├── process/
+│   │   │   └── parsers/
+│   │   ├── validate/
+│   │   ├── pipeline/
+│   │   ├── release/
+│   │   ├── storage/
+│   │   ├── utils/
+│   │   ├── cli/
+│   │   ├── settings.py
+│   │   └── observability.py
+│   └── quant_data_client/
+└── tests/
+```
+
+## Architecture Invariants
+
+- **Configuration ownership.** Define each setting once. Reference shared
+  definitions by ID. Configure only what affects behavior, validation or the
+  public data contract.
+  Providers define resources and requests, schedules define when to collect,
+  datasets define schemas, and mappings link source fields to output fields.
+  Keep parsing and transformation logic in code and display text in documentation.
+- **Test isolation.** Keep test modes and sample data out of production commands
+  and workflows. Inject external dependencies through stable interfaces. Assemble
+  test doubles in tests or dedicated verification tools and isolate their writes
+  from production data.
+- **Observation identity.** Each standardized dataset declares a `business_key`.
+  For a Treasury curve, the date and tenor identify one observation. Multiple
+  providers and revisions can share that key. The reader returns one eligible
+  value per key at the requested cutoff.
+- **Dataset design.** Start with the economic question consumers need to answer.
+  Use Kimball's distinction between dimensions and measures. Follow Tidy Data
+  principles by giving each type of observational unit its own table, each
+  observation a row and each variable a column.
+- **Dataset boundaries.** Similar source layouts alone never justify combining
+  datasets. Use views or derived datasets for consumer-specific splits, joins
+  and reshaping.
+- **Schema identity.** Omit `version`, `schema_id` and `schema_hash` from dataset
+  and mapping YAML. Resolve shared fields and defaults, then hash the ordered
+  business key, observation frequency and each public field's name, type,
+  nullability and unit. Use SHA-256 over compact UTF-8 JSON with sorted object keys.
+  Display names, descriptions, column order, providers, mappings, schedules and
+  partition layout do not affect the hash.
+- **Schema compatibility.** Store the full 64-character `schema_hash` in the release
+  manifest. Use its first **8 lowercase hexadecimal characters** as `schema_id`
+  in the object key (`schema=1a2b3c4d/`). Within a dataset, reject a short ID
+  already bound to a different full hash. Compare full hashes before appending.
+  Migrate incompatible schemas into a separate prefix. Review changes in economic
+  meaning even when the fields stay the same.
+- **Release identity.** Daily updates and corrections create new releases under
+  the same schema. Pin each dataset's `release_id` to reproduce an analysis.
+- **Registry scope.** The registry holds one current definition per dataset ID.
+  Readers use the definition pinned in each release.
+  Each domain maintains instrument data in its own reference datasets, such as
+  equity universe membership and bond terms. New listings and bond issues enter
+  these datasets as records without a separate registry entry.
+- **Dataset discovery.** Each data dictionary must tell consumers which table or
+  API to query, what the fields mean, which units apply and when observations
+  take effect and become available. Use AKShare, Tushare and FRED as examples.
+- **Raw data preservation.** Archive each received payload and its provenance
+  before parsing or transformation, even when the payload violates the expected
+  schema. Stop processing that input if archiving fails. Keep unexpected formats
+  available for investigation and reprocessing.
+- **Processing boundary.** Preserve the provider's measure when mapping fields,
+  converting units or reshaping a table. Keep request parameters for provider
+  calculations. Use `process/derive/` for local calculations such as growth
+  rates, interpolated yields and the 10Y minus 2Y spread.
+- **Provenance.** Trace every source row to the archived bytes and pinned mapping.
+  Pin every upstream release ID and calculation version for derived results.
+  Replaying a calculation must never resolve a new `latest`. Keep credentials
+  out of logs and archived request metadata.
+- **Quality.** Exclude failed or quarantined batches from published data. Preserve each
+  source's outcome even when other sources succeed.
+- **Reproducibility.** Raw captures and published releases are immutable. Corrections
+  preserve prior versions. A pinned release survives both later publications and rollbacks.
+- **Time.** A historical query must exclude information unavailable at its cutoff.
+  Use `observation_date` and optional `observation_time` for the observation.
+  Set `release_at` only for a verified provider timestamp. Otherwise leave it
+  null. Use verified vintage evidence at its stated precision or first capture
+  for historical visibility. A derived value cannot precede any of its inputs.
+- **Concurrency.** A stale writer must never overwrite a newer release pointer or checkpoint.
+- **Recovery.** If a job published before its checkpoint failed, a retry must recover that
+  release without publishing the same task again.
+- **Migration completeness.** Account for every source table, column, version
+  and raw file, including quarantined data. Verify that the archive restores
+  independently of the set of datasets approved for publication.
 

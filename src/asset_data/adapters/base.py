@@ -3,31 +3,25 @@ from __future__ import annotations
 from datetime import date
 from typing import Protocol, runtime_checkable
 
-from asset_data.domain import MarketBarBatch, RawResponse, SeriesObservationBatch
+from asset_data.domain import MarketBarBatch, SeriesObservationBatch
+from asset_data.providers.base import (
+    AdapterError,
+    AuthenticationError,
+    ProviderSchemaError,
+    RateLimitError,
+    request_windows,
+)
 from asset_data.registry.loader import InstrumentConfig, ProviderSymbolConfig
 
-
-class AdapterError(RuntimeError):
-    pass
-
-
-class AuthenticationError(AdapterError):
-    pass
-
-
-class RateLimitError(AdapterError):
-    pass
-
-
-class ProviderSchemaError(AdapterError):
-    def __init__(self, message: str, *, raw_response: RawResponse | None = None) -> None:
-        super().__init__(message)
-        self.raw_response = raw_response
-
-    def attach_raw(self, raw_response: RawResponse) -> ProviderSchemaError:
-        self.raw_response = raw_response
-        return self
-
+__all__ = [
+    "AdapterError",
+    "AuthenticationError",
+    "Batch",
+    "ProviderAdapter",
+    "ProviderSchemaError",
+    "RateLimitError",
+    "request_windows",
+]
 
 Batch = MarketBarBatch | SeriesObservationBatch
 

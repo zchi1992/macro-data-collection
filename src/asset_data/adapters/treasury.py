@@ -1,38 +1,16 @@
-from __future__ import annotations
+"""PostgreSQL collector compatibility for Treasury."""
 
-from datetime import UTC, date, datetime
-from decimal import Decimal, InvalidOperation
-from xml.etree import ElementTree
+from datetime import date
 
-from asset_data.adapters.base import ProviderSchemaError
-from asset_data.adapters.http import ResilientHttpClient
-from asset_data.domain import RawResponse, SeriesObservation, SeriesObservationBatch, VintageSource
+from asset_data.domain import SeriesObservationBatch
+from asset_data.process.parsers import treasury
+from asset_data.providers.base import ProviderSchemaError
+from asset_data.providers.treasury import TreasuryProvider, calendar_windows
 from asset_data.registry.loader import InstrumentConfig, ProviderSymbolConfig
 
 
-class TreasuryAdapter:
-    provider_id = "us_treasury"
-    parser_version = "treasury-atom-v1"
-    endpoint = (
-        "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
-    )
-
-    def __init__(self, *, client: ResilientHttpClient | None = None) -> None:
-        self.client = client or ResilientHttpClient()
-
-    def verify_credentials(self) -> None:
-        return None
-
-    def healthcheck(self) -> None:
-        response = self.client.get(
-            self.endpoint,
-            params={
-                "data": "daily_treasury_yield_curve",
-                "field_tdr_date_value": datetime.now().year,
-            },
-        )
-        if response.status_code != 200:
-            raise ProviderSchemaError("Treasury healthcheck failed")
+class TreasuryAdapter(TreasuryProvider):
+    parser_version = treasury.PARSER_VERSION
 
     def fetch_history(
         self,
@@ -41,45 +19,38 @@ class TreasuryAdapter:
         start: date,
         end: date,
     ) -> SeriesObservationBatch:
-        years = list(range(start.year, end.year + 1))
-        responses = [
-            self.client.get(
-                self.endpoint,
-                params={"data": mapping.dataset, "field_tdr_date_value": year},
-            )
-            for year in years
+        # Legacy storage uses one raw record for all requested calendar years.
+        documents = [
+            self.fetch_raw(mapping, first, last) for first, last in calendar_windows(start, end)
         ]
-        fetched_at = datetime.now(UTC)
-        joined = b"\n".join(response.content for response in responses)
-        raw = RawResponse(
-            provider_id=self.provider_id,
-            dataset=mapping.dataset,
-            request_params={"years": years, "provider_symbol": mapping.provider_symbol},
-            content=joined,
-            http_status=200,
-            fetched_at=fetched_at,
-            content_type="application/xml",
-            observation_start=start,
-            observation_end=end,
+        if not documents:
+            raise ValueError("An ordered Treasury date range is required")
+        raw = documents[-1].model_copy(
+            update={
+                "content": b"\n".join(doc.content for doc in documents),
+                "request_params": {
+                    "years": list(range(start.year, end.year + 1)),
+                    "provider_symbol": mapping.provider_symbol,
+                },
+                "observation_start": start,
+                "content_type": "application/xml",
+            }
         )
-        records: list[SeriesObservation] = []
         try:
-            for response in responses:
-                records.extend(
-                    self._parse_document(
-                        response.content,
-                        mapping=mapping,
-                        instrument=instrument,
-                        start=start,
-                        end=end,
-                        fetched_at=fetched_at,
-                    )
+            batches = [
+                treasury.parse(
+                    doc.model_copy(update={"fetched_at": raw.fetched_at}), mapping, instrument
                 )
+                for doc in documents
+            ]
         except ProviderSchemaError as error:
             error.attach_raw(raw)
             raise
-        records.sort(key=lambda item: item.observation_date)
-        return SeriesObservationBatch(raw=raw, records=records)
+        return SeriesObservationBatch(
+            raw=raw,
+            records=[r for batch in batches for r in batch.records],
+            missing_periods=[d for batch in batches for d in batch.missing_periods],
+        )
 
     def fetch_incremental(
         self,
@@ -89,47 +60,3 @@ class TreasuryAdapter:
         end: date,
     ) -> SeriesObservationBatch:
         return self.fetch_history(mapping, instrument, start, end)
-
-    def _parse_document(
-        self,
-        content: bytes,
-        *,
-        mapping: ProviderSymbolConfig,
-        instrument: InstrumentConfig,
-        start: date,
-        end: date,
-        fetched_at: datetime,
-    ) -> list[SeriesObservation]:
-        try:
-            root = ElementTree.fromstring(content)
-        except ElementTree.ParseError as error:
-            raise ProviderSchemaError("Invalid Treasury XML") from error
-        records: list[SeriesObservation] = []
-        for properties in root.findall(".//{*}properties"):
-            fields = {child.tag.rsplit("}", 1)[-1]: child.text for child in properties}
-            date_raw = fields.get("NEW_DATE") or fields.get("Date")
-            value_raw = fields.get(mapping.provider_symbol)
-            if not date_raw or value_raw in (None, ""):
-                continue
-            try:
-                observation_date = datetime.fromisoformat(date_raw.replace("Z", "+00:00")).date()
-                value = Decimal(value_raw)
-            except (ValueError, InvalidOperation) as error:
-                raise ProviderSchemaError(f"Invalid Treasury row: {fields!r}") from error
-            if not start <= observation_date <= end:
-                continue
-            records.append(
-                SeriesObservation(
-                    instrument_id=instrument.instrument_id,
-                    provider_id=self.provider_id,
-                    provider_symbol=mapping.provider_symbol,
-                    observation_date=observation_date,
-                    value=value,
-                    unit=instrument.unit or "percent",
-                    frequency=instrument.frequency,
-                    available_at=fetched_at,
-                    vintage_source=VintageSource.INGESTION_SNAPSHOT,
-                    observed_at=fetched_at,
-                )
-            )
-        return records

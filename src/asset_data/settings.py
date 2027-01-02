@@ -7,6 +7,12 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _default_config_root() -> Path:
+    local = Path("config")
+    packaged = Path(__file__).resolve().parent / "config"
+    return packaged if packaged.is_dir() and not local.exists() else local
+
+
 class Settings(BaseSettings):
     """Runtime configuration loaded from ASSET_DATA_* environment variables."""
 
@@ -20,9 +26,13 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://asset_data_writer@localhost:5432/asset_data"
     reader_database_url: str | None = None
     raw_root: Path = Path("data/raw")
-    config_root: Path = Path("config")
+    config_root: Path = Field(default_factory=_default_config_root)
     log_level: str = "INFO"
     fred_api_key: str | None = Field(default=None, repr=False)
+    r2_endpoint_url: str | None = None
+    r2_bucket: str | None = None
+    r2_access_key_id: str | None = Field(default=None, repr=False)
+    r2_secret_access_key: str | None = Field(default=None, repr=False)
     http_timeout_seconds: float = 30.0
     max_http_attempts: int = 4
     market_lookback_sessions: int = 7

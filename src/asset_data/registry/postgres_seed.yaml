@@ -1,6 +1,9 @@
+# Frozen compatibility rows for PostgreSQL registry sync and the SQL collector.
+# The migration reads actual rows from the restored database.
+# New collection and publication use config/mappings/ exclusively.
 instruments:
   # Global equity indices
-  - {instrument_id: EQ_US_SP500, display_name_zh: 标普500, display_name_en: S&P 500, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNYS, price_type: index_close, availability_status: verified}
+  - {instrument_id: EQ_US_SP500, display_name_zh: 标普500, display_name_en: S&P 500, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNYS, price_type: index_close, unit: index_points, metadata_json: {price_basis: published_price_index}, availability_status: verified}
   - {instrument_id: EQ_US_NASDAQ100, display_name_zh: 纳斯达克100, display_name_en: Nasdaq 100, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNAS, price_type: index_close}
   - {instrument_id: EQ_US_RUSSELL2000, display_name_zh: 罗素2000, display_name_en: Russell 2000, asset_class: equity, instrument_type: index, country: US, currency: USD, timezone: America/New_York, trading_calendar: XNYS, price_type: index_close}
   - {instrument_id: EQ_CN_CSI300, display_name_zh: 沪深300, display_name_en: CSI 300, asset_class: equity, instrument_type: index, country: CN, currency: CNY, timezone: Asia/Shanghai, trading_calendar: XSHG, price_type: index_close}
@@ -68,6 +71,7 @@ instruments:
   - {instrument_id: CRYPTO_ETHUSD, display_name_zh: 以太坊兑美元, display_name_en: ETH/USD, asset_class: crypto, instrument_type: spot, base_currency: ETH, quote_currency: USD, timezone: UTC, trading_calendar: 24/7, unit: USD_per_ETH, price_type: spot, availability_status: verified}
 
 mappings:
+  - {instrument_id: FX_EURUSD, provider_id: wind, provider_symbol: EURUSD.FX, dataset: manual_export, priority: 999, notes: Synthetic manual mapping. Actual export definition and usage authorization must be verified separately.}
   - {instrument_id: EQ_US_SP500, provider_id: fred, provider_symbol: SP500, dataset: series_observations, priority: 20, verified_at: "2026-07-30T00:00:00Z", notes: Officially distributed close-only series; not OHLC.}
   - {instrument_id: RATE_US_TSY_3M, provider_id: us_treasury, provider_symbol: BC_3MONTH, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
   - {instrument_id: RATE_US_TSY_2Y, provider_id: us_treasury, provider_symbol: BC_2YEAR, dataset: daily_treasury_yield_curve, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
@@ -81,5 +85,5 @@ mappings:
   - {instrument_id: FX_EURUSD, provider_id: ecb, provider_symbol: "EXR/D.USD.EUR.SP00.A", dataset: sdmx, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
   - {instrument_id: FX_EURUSD, provider_id: fred, provider_symbol: DEXUSEU, dataset: series_observations, priority: 20, verified_at: "2026-07-30T00:00:00Z"}
   - {instrument_id: CMD_WTI, provider_id: fred, provider_symbol: DCOILWTICO, dataset: series_observations, priority: 10, verified_at: "2026-07-30T00:00:00Z", notes: Spot price; never mixed with continuous futures.}
-  - {instrument_id: CRYPTO_BTCUSD, provider_id: coinbase, provider_symbol: BTC-USD, dataset: candles, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
-  - {instrument_id: CRYPTO_ETHUSD, provider_id: coinbase, provider_symbol: ETH-USD, dataset: candles, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: CRYPTO_BTCUSD, provider_id: coinbase, provider_symbol: BTC-USD, dataset: candles, transform_json: {venue: coinbase}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}
+  - {instrument_id: CRYPTO_ETHUSD, provider_id: coinbase, provider_symbol: ETH-USD, dataset: candles, transform_json: {venue: coinbase}, priority: 1, verified_at: "2026-07-30T00:00:00Z"}

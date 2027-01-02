@@ -1,13 +1,56 @@
-market:
-  timezone: America/New_York
-  calendar: XNYS
-  delay_after_close_minutes: 60
-  retry_delays_minutes: [30, 60, 120]
-  maximum_wait_minutes: 360
-  lookback_sessions: 7
-crypto:
-  timezone: UTC
-  daily_cutoff: "00:00"
-  delay_after_cutoff_minutes: 15
-source_poll_interval_minutes: 30
+# All times describe polling opportunities. Provider release timestamps come from source data.
+# Legacy PostgreSQL cron uses these two window policies.
+policies:
+  market:
+    timezone: America/New_York
+    calendar: XNYS
+    delay_after_close_minutes: 60
+    release_window_minutes: 360
+    poll_minutes: 30
+    retry_delays_minutes: [30, 60, 120]
+    deadline_minutes: 360
+    lookback_days: 12
+    catchup_limit: 7
+  crypto:
+    timezone: UTC
+    calendar: 24/7
+    earliest_check: "00:15"
+    target_lag_days: 1
+    release_window_minutes: 60
+    poll_minutes: 30
+    retry_delays_minutes: [30, 60, 120]
+    deadline_minutes: 360
+    lookback_days: 2
+    catchup_limit: 7
+
+# One daily target per resource on its calendar. Only mapped resources can publish.
+schedules:
+  fred_funding:
+    frequency: daily
+    timezone: America/New_York
+    calendar: SIFMA_US
+    release_lag_sessions: 1
+    earliest_check: "17:00"
+    lookback_days: 12
+    resources:
+      fred: [SOFR]
+
+  treasury_curve:
+    frequency: daily
+    timezone: America/New_York
+    calendar: SIFMA_US
+    earliest_check: "17:00"
+    lookback_days: 12
+    resources:
+      us_treasury: [daily_treasury_yield_curve]
+
+  ny_fed_funding:
+    frequency: daily
+    timezone: America/New_York
+    calendar: SIFMA_US
+    release_lag_sessions: 1
+    earliest_check: "08:15"
+    lookback_days: 12
+    resources:
+      ny_fed: [reference_rates]
 
